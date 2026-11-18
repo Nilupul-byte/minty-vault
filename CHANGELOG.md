@@ -1,0 +1,40 @@
+# Changelog
+
+All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version ran on **chipnet** (Bitcoin Cash testnet); txids below are chipnet. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
+
+## v1.3 (2026-11-17), current
+
+- **`withdrawSome(sig)`**: withdraw an exact amount of BCH or of a token; the rest stays in the wallet. Gated by the trading key so a stranger can't burn fees by splitting coins; funds still only go to the owner or back into the wallet.
+- `buildWithdrawAmount`: whole coins first, then at most one split coin; each coin pays at most `maxWithdrawFee`.
+- Default `maxWithdrawFee` raised from 2,000 to 4,000 sats per coin: the 919-byte wallet script travels with every coin spent, and a 2-coin merge alone exceeded 2,000.
+- Keyless `withdraw()` unchanged (it moved to ABI index 3; the rescue file reads the index from the ABI).
+- Chipnet: exact 0.01 tBCH withdrawal `aa4bb4cc7cc9f9426d7fbbcf4a17e3239161e58828ee9b0ea21a3b0a806e4780`; 10% of a token `1cd3861a57154df91488eea75f7d93e52b128f1001f3007af1678b0c3cec9ac6`.
+
+## v1.2 (2026-11-17)
+
+- **Atomic multi-pool trades**: 1-3 pools in one transaction, all fill or none do.
+- New layout: pools first, wallet coin at any index `w`, state NFT at `w+1`, change at `tx.inputs.length`, Guanaco fee outputs at the tail.
+- Builder support for an optional platform-fee output.
+- Chipnet: one transaction selling through Guanaco 0.05% and Cauldron `73aca6c05a0141ef45bb6c3b00ad8b39d6428c327b956dc3279fe38ba0511e77`.
+
+## Routing (library, 2026-11-17, no contract change)
+
+- `src/pools.ts`: Cauldron V2 and every Guanaco script version (23 real mainnet scripts, VM-tested); `src/router.ts`: best single pool vs split; `src/discovery.ts`: indexer + chain-scan discovery (Cauldron's indexer was found to miss large pools).
+- `buildTrade` runs every transaction through the BCH VM before returning it.
+
+## v1.1 (2026-11-17)
+
+- Optional **change output** (a BCH-only coin back to the wallet, counted as returned value), so a wallet can hold many tokens and still have free BCH.
+- `merge` combines two BCH coins; made **trading-key-gated** after the internal review (finding #1: a keyless merge let anyone burn fees).
+- `windowStart` widened to 5 bytes (no 2038 overflow); explicit `tokenAmount` pin on the state NFT output.
+- Rescue: self-contained rescue file, on-chain parameter backup, `rescue --find`. Chipnet recovery drill (no rescue file, nothing signed), txid `02a5611e8bd8cc88f6064833735035b581f8101ad044661198a029e3a281ad2e`.
+
+## v1 (2026-11-17)
+
+- **0-conf trading with an on-chain budget**: a separate state contract holds one NFT with a rolling budget (BCH lost + trade count per window); the clock is the transaction locktime pinned by CLTV.
+- Chipnet: an over-budget trade signed with the real trading key and broadcast directly, bypassing all software checks, was **rejected by the network**.
+
+## v0 (2026-11-14)
+
+- First draft: keyless `withdraw` to a fixed owner address, and `trade` gated by the trading key with a per-coin cooldown (`this.age`), per-trade loss cap, max sell %, and Merkle allowlist.
+- Chipnet: six cap-breaking transactions rejected by nodes; a buy and a 40% sell accepted; keyless rescue emptied the wallet.

@@ -1,14 +1,23 @@
 {
   "name": "minty-vault",
-  "version": "0.1.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "MintyVault: non-custodial covenant vault for chat trading on Bitcoin Cash. Draft, not audited.",
+  "description": "MintyVault: non-custodial covenant Smart Wallets for chat trading on Bitcoin Cash (CashScript). Draft, not audited, chipnet only.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nilupul-byte/minty-vault.git"
+  },
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "compile": "cashc contracts/MintyVault.cash --output contracts/MintyVault.json && cashc contracts/MintyVaultState.cash --output contracts/MintyVaultState.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "rescue": "tsx scripts/rescue.ts"
+    "rescue": "tsx scripts/rescue.ts",
+    "verify": "tsx scripts/verify.ts"
   },
   "devDependencies": {
     "@bitauth/libauth": "3.1.0-next.8",

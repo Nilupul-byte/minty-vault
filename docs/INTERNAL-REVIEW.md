@@ -1,8 +1,9 @@
-# Minty Smart Wallets: internal security review (2026-11-17)
+# MintyVault: internal security review
 
-**Scope:** MintyVault contracts v0 / v1 / v1.1 (`contracts/`), their TypeScript builders (`src/`), the rescue tool (`scripts/rescue.ts`), and the Minty Telegram bot + trading signer (`~/CASH-MINT/Minty-telegram`: `src/telegram/`, `src/signer/`, `src/vault/`). Chipnet only.
+> **Internal review, not an independent audit.** Done in-house on 2026-11-17 against contract v1.1, with a follow-up for v1.2 and v1.3 (see "Addendum" at the end). An external audit is still required before any mainnet funds.
 
-**What this is not:** an independent audit. Everything below was done in-house. An external audit and a legal review are still required before any mainnet funds (see "Before mainnet").
+**Scope (original review):** MintyVault contracts v0 / v1 / v1.1, their TypeScript builders (`src/`), the rescue tool (`scripts/rescue.ts`), and the Minty Telegram bot + trading signer (a separate repository). Chipnet only. Rows that mention the bot, LLM or signer refer to that repository.
+
 
 ## Threat model
 
@@ -51,7 +52,7 @@ Attackers considered: an outside user, a malicious Telegram client (forged butto
 
 Contract checks that passed as-is (all versions in use): same-index / total-introspection (trade only at input 0, state accounts for exactly input 0 / output 0 + change 3; merge pins 2-in/1-out); capability byte (state output keeps full 33-byte category = mutable); locktime (`enforceLocktimeGuard` on + CLTV pin, height locktimes rejected); pubkey auth (constructor key); invisible NFT (change output must carry no token); split-without-length (commitment length checked); allowlist Merkle (leaf input must be a 32-byte category, inner nodes are 64 bytes).
 
-**Live v1 wallets (W1, W2)** keep two theoretical gaps (#6, #7): no exploit path today (the state category has no fungible supply), trading would stop working in 2038. Not worth a forced migration; new wallets are v1.1.
+At the time, wallets created on v1 kept two theoretical gaps (#6, #7). All v1 wallets were later withdrawn and retired; only the current version is supported.
 
 ## Test evidence
 
@@ -74,3 +75,27 @@ Contract checks that passed as-is (all versions in use): same-index / total-intr
 ## Before mainnet
 
 External audit of v1.1 (both contracts + builders + signer), legal review (bounded trading authority), publish the minty-vault repo (the rescue tool must outlive Minty), Default preset decision (#1), dev-dependency upgrades, secrets manager, monitoring/alerts on the signer, low caps at launch.
+
+## Addendum: v1.2 and v1.3 (2026-11-17/18)
+
+**What changed.** v1.2 lets one trade fill across 1-3 DEX pools atomically: pools now come first in the transaction, the wallet coin sits at any index `w` with its state NFT at `w+1`, and the change output is `tx.inputs.length`. v1.3 adds `withdrawSome(sig)` (partial withdrawals, trading key) and raises the default `maxWithdrawFee` to 4,000 sats per coin (the 919-byte wallet script made a 2-coin merge exceed 2,000).
+
+**Re-checked for the new layout** (tests in `test/multipool.test.ts`, `test/withdraw-some.test.ts`, fuzzing in `test/fuzz.test.ts` now over 1-3 random pools):
+- Change counted twice: impossible, `tx.inputs.length` > `w` always.
+- Change moved out of its slot, or redirected to a thief: refused by the wallet coin.
+- State NFT not directly after the wallet coin: refused.
+- Forged budget commitment: refused by the state contract.
+- A second wallet coin riding along: refused (only one state NFT exists; an extra input also shifts the change slot).
+- Atomicity: one bad pool leg invalidates the whole transaction.
+- Guanaco protocol-fee slots (`N-1-i`) hold with fee-taking pools first; the platform fee output sits before them.
+- `withdrawSome`: rest diverted, payment diverted, fee above cap, tokens burned or re-categorised, wrong signer, NFT input: all refused.
+
+**New known limit.** Introspection cannot tell an immutable NFT with an empty commitment from a fungible-only coin (no capability byte), so `withdraw` / `withdrawSome` cannot detect such an NFT being dropped. Trading never buys NFTs; this only matters if a user deposits one.
+
+**Status of the residual risks above, after later work** (mostly in the bot/signer repository):
+- #1 (no price floor on token sells): open. Product decision kept the default at 100% max sell; the per-trade and daily BCH caps still apply to buys.
+- #2 (bot compromise): mitigated by a signer circuit breaker (hourly global and per-wallet caps, pause until an admin resumes) and by giving every wallet its own trading key derived from a master secret.
+- #3 (secrets as files): open for mainnet (plan: KMS/HSM for the master secret).
+- #4 (withdraw griefing): unchanged, now bounded by 4,000 sats per coin.
+
+**Current test evidence:** 95 tests in this repository (VM-verified), including trades through all 23 Guanaco pool scripts found on mainnet, multi-pool and `MockNetworkProvider` chains, partial-withdraw attacks, and property-based fuzzing. Reproducible build: `npm run verify`.
