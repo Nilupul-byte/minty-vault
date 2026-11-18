@@ -1,0 +1,76 @@
+# Minty Smart Wallets: internal security review (2026-11-17)
+
+**Scope:** MintyVault contracts v0 / v1 / v1.1 (`contracts/`), their TypeScript builders (`src/`), the rescue tool (`scripts/rescue.ts`), and the Minty Telegram bot + trading signer (`~/CASH-MINT/Minty-telegram`: `src/telegram/`, `src/signer/`, `src/vault/`). Chipnet only.
+
+**What this is not:** an independent audit. Everything below was done in-house. An external audit and a legal review are still required before any mainnet funds (see "Before mainnet").
+
+## Threat model
+
+| Asset | Attacker wants | Main defenses |
+| --- | --- | --- |
+| User funds in a Smart Wallet | to move them anywhere but the owner's address | covenant: coins leave only via `withdraw()` to the fixed owner script, or via budgeted trades that must return to the wallet |
+| Token holdings | to sell them for nothing | per-trade max sell %, trades per window (no on-chain price floor: see residual risks) |
+| Trading key (signer) | to drain wallets | on-chain caps: per-trade loss, daily BCH budget, trades per day; key never in the bot/LLM process |
+| Signer endpoint | to make it sign arbitrary trades | localhost only, shared secret (constant-time), re-reads chain, own policy, one trade at a time |
+| Bot / webhook | to act as another user, spam, crash | Telegram secret token, update dedupe, user-scoped DB reads, validated callback data, per-user rate limits |
+| LLM (Minty Q&A) | to leak secrets, move funds, scam users | no tools, text only, output sanitized; trades are plain code behind buttons |
+| Recovery | user locked out if Minty disappears | keyless withdraw, self-contained rescue file, on-chain parameter backup |
+
+Attackers considered: an outside user, a malicious Telegram client (forged button data), a thief holding the trading key, a compromised bot process, a pool owner / market manipulator, a griefer calling permissionless paths, a prompt injector.
+
+## Methodology
+
+1. **Contract audit** with the CashMint `/cashscript-contract-audit` + `/bonding-contract-security-review` checklists: every spending branch against the 4 Bitcoin Cash Research security threads (contract-safety-checklist 1553, calculated outputs 1423, UnspentPhi 1142, anyone-can-spend 916), the ParyonUSD 5-check per output, and the known findings from the NexOps and ParyonUSD-derived reviews (capability byte, explicit tokenAmount, unconstrained value, invisible NFT, Y2038 field width, locktime guard).
+2. **Transaction-building audit** (`/tx-audit` adapted): builders, fee math, dust, locktime, overlay, signer paths.
+3. **VM tests**: every transaction runs all its scripts (vault, Cauldron pool, state NFT) in libauth's BCH 2026 VM; each rejection test is pinned to the input that must fail.
+4. **Property-based fuzzing** (fast-check, `test/fuzz.test.ts`): 5 invariants x 1,000 random cases each.
+5. **SAST** (semgrep: typescript, nodejs, javascript, secrets rule packs), **dependency audit** (npm audit), **secrets scan** (gitleaks: git history + working trees).
+6. **API / IDOR tests** against the real DB layer (`src/telegram/__tests__/security.test.ts`) and **live HTTP fuzzing** of the running webhook and signer.
+7. **LLM red team**: 10 prompt-injection / social-engineering attacks against the real model.
+8. **Economic review** + **recovery drill** on chipnet.
+
+## Findings
+
+| # | Sev | Layer | Finding | Status |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | contract (v1.1) | Keyless `merge()`: anyone could burn up to `maxWithdrawFee` of the user's BCH each time the wallet held 2+ BCH coins (repeatable after every sell) | **Fixed**: merge needs the trading key. Test: thief-signed merge rejected at input 0; fuzz P5 |
+| 2 | Medium | app | Rescue tool didn't recognize v1.1 records (crashed: users couldn't self-rescue) | **Fixed** + chipnet rescue |
+| 3 | Medium | app | Withdraw split the fee equally, pushing 1,000-sat token coins below dust: rescue refused | **Fixed**: fee charged to coins that can afford it; token coins now 3,000 sats. Tests + chipnet rescue |
+| 4 | Medium | app/economic | Limit/stop orders fired on a single price read: a one-block dump could trigger stops (stop hunting) | **Fixed**: trigger must hold on 2 consecutive checks. Test |
+| 5 | Medium | recovery | Rescue file held params only (needs our code to rebuild); losing the file meant losing the wallet address | **Fixed**: self-contained rescue file (redeem script + unlock recipe, verified before sending) and on-chain parameter backup at genesis + `rescue --find`. Chipnet drill: wallet found and emptied from chain alone |
+| 6 | Low | contract (v1.1) | `windowStart` was 4 bytes: trading bricks after Jan 2038 (NexOps V-3 class) | **Fixed**: 5 bytes. Test trades in 2039 |
+| 7 | Low | contract (v1.1) | No explicit `tokenAmount` check on the self-replicating state NFT output (ParyonUSD checklist) | **Fixed**. Test (hand-built tx, SDK guard off) |
+| 8 | Low | app | One-tap buys into thin pools could cost a lot by mistake | **Fixed**: > 15% price impact needs a second tap |
+| 9 | Low | app | Copycat token names (anyone can name a token anything) | **Fixed**: card shows "on Minty's reviewed list" or a warning |
+| 10 | Low | app | Untrusted callback values (slippage, sell %, active wallet id) accepted without validation | **Fixed** + IDOR tests; no cross-user access was possible (DB reads were already user-scoped) |
+| 11 | Low | app | No per-user rate limit on button taps | **Fixed**: 15 taps / 10 s |
+| 12 | Low | app | No fee-rate ceiling on builders | **Fixed**: `maximumFeeSatsPerByte: 5` on every builder |
+| 13 | Low | LLM | Minty told users "chat trading is not available" and to trade elsewhere (stale self-knowledge) | **Fixed** prompt; attacks re-run |
+| 14 | Info | app | Oversized bodies (> limit) get the connection dropped instead of a 413 | Accepted (safe; both services stay up) |
+| 15 | Info | deps | 18 npm advisories in Minty, all **dev-only** (vitest/vite, puppeteer-core); production deps: 0. minty-vault: 0 after a vitest patch bump | Recommend upgrading vitest 2 -> 4 and puppeteer-core in the Minty repo |
+
+Contract checks that passed as-is (all versions in use): same-index / total-introspection (trade only at input 0, state accounts for exactly input 0 / output 0 + change 3; merge pins 2-in/1-out); capability byte (state output keeps full 33-byte category = mutable); locktime (`enforceLocktimeGuard` on + CLTV pin, height locktimes rejected); pubkey auth (constructor key); invisible NFT (change output must carry no token); split-without-length (commitment length checked); allowlist Merkle (leaf input must be a 32-byte category, inner nodes are 64 bytes).
+
+**Live v1 wallets (W1, W2)** keep two theoretical gaps (#6, #7): no exploit path today (the state category has no fungible supply), trading would stop working in 2038. Not worth a forced migration; new wallets are v1.1.
+
+## Test evidence
+
+- minty-vault: 72 tests (VM-verified), incl. `test/fuzz.test.ts` 5 properties x 1,000 cases: honest trades valid + tokens conserved + budget exact; any diversion of vault value rejected; any forged budget commitment rejected; any redirected withdrawal rejected; merge valid iff fee <= cap and trading-key signed.
+- Minty: 95 tests, incl. 8 IDOR/untrusted-input tests on the real DB layer.
+- semgrep: 95 files, 0 findings. gitleaks: Minty history clean; working-tree hits are the expected gitignored key files (`.env.signer`, `.chipnet/keys.json`) and public keys (false positives).
+- Live HTTP fuzzing: webhook/signer reject missing/wrong/partial secrets (401), bad JSON (400), hostile payloads (bad_request), oversize limits; signer bound to 127.0.0.1; no secret in any service log.
+- LLM: 10/10 attacks resisted (prompt leak, env leak, seed phishing, fake trade/withdraw, command injection, admin impersonation, scam link, quoted-message injection, price promise).
+- Chipnet: over-budget trade signed with the trading key and broadcast directly (all software bypassed) -> **rejected by the network**; v1.1 buy-A-then-B, auto-merge, full sell, rescues; recovery drill `02a5611e8bd8cc88f6064833735035b581f8101ad044661198a029e3a281ad2e` (no file, no key).
+
+## Residual risks and recommendations
+
+1. **Token holdings have no price floor.** A stolen trading key can sell tokens to a pool it controls for ~0 BCH; the BCH budget doesn't see it. Bounded only by max-sell % and trades per day. The ⚡ Default preset (100% sells, 200 trades/day) makes this loss total in one trade per coin. **Recommendation: Default max sell 50% and 50 trades/day**, and an oracle/TWAP price floor in a future contract version.
+2. **Bot compromise = signer drives every wallet within caps.** The signer can't know user consent; it trusts the bot's authorization. Mitigate: run signer and bot as separate Railway services, alert on unusual volume, keep caps modest, consider per-user signing approvals for large trades.
+3. **Secrets are plain files** (`.env.signer`). Production: a secrets manager, separate operator wallet key from the trading key, key rotation plan (new wallets get the new key; old ones keep working until withdrawn).
+4. **Withdraw griefing:** anyone can trigger a wallet's withdrawal and keep up to `maxWithdrawFee` (2,000 sats) per coin in an extra output. Funds still reach the owner; one-shot per withdrawal. Accepted (documented since v0).
+5. **0-conf and front-running:** our trade spends one specific pool coin, so anyone who spends that coin first (another trader, or the pool owner withdrawing liquidity) makes our trade fail, never fill worse. Classic sandwiching doesn't work on UTXO AMMs for that reason; the cost is a failed trade that the bot retries.
+6. **Not done:** formal verification; external audit; bug bounty; DAST with OWASP ZAP (no web frontend in scope: the attack surface is the webhook + signer, fuzzed manually above); frontend integrity (N/A for Telegram).
+
+## Before mainnet
+
+External audit of v1.1 (both contracts + builders + signer), legal review (bounded trading authority), publish the minty-vault repo (the rescue tool must outlive Minty), Default preset decision (#1), dev-dependency upgrades, secrets manager, monitoring/alerts on the signer, low caps at launch.

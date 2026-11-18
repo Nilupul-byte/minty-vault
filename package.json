@@ -1,0 +1,22 @@
+{
+  "name": "minty-vault",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MintyVault: non-custodial covenant vault for chat trading on Bitcoin Cash. Draft, not audited.",
+  "type": "module",
+  "scripts": {
+    "compile": "cashc contracts/MintyVault.cash --output contracts/MintyVault.json && cashc contracts/MintyVaultState.cash --output contracts/MintyVaultState.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "rescue": "tsx scripts/rescue.ts"
+  },
+  "devDependencies": {
+    "@bitauth/libauth": "3.1.0-next.8",
+    "cashc": "0.13.2",
+    "cashscript": "0.12.1",
+    "fast-check": "3.23.2",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "4.1.12"
+  }
+}

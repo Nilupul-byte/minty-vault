@@ -1,0 +1,181 @@
+pragma cashscript ^0.13.0;
+
+// MintyVault v1.3 (funds). DRAFT. Not audited. Not for mainnet funds.
+//
+// v1.3: withdrawSome(): withdraw PART of a coin (an amount of BCH or of a
+// token), the rest stays in the wallet. Needs the trading key (like merge) so
+// nobody else can burn fees by splitting coins; funds can still only go to the
+// user's fixed address or back into the wallet. The keyless withdraw() of
+// whole coins is unchanged (the rescue path).
+//
+// v1.2: one trade can go through several DEX pools at once, atomically
+// (all fill or nothing does). The wallet coin no longer has to sit at input
+// 0: it sits at any index w, with the wallet's state NFT right after it.
+// v1.1 notes still apply: a coin carries at most one token category, and an
+// optional BCH-only change coin back to this wallet counts as returned value.
+//
+// Trade transaction layout:
+//   inputs/outputs 0 .. w-1   DEX pools (each pairs input i with output i,
+//                             Cauldron and Guanaco alike)
+//   input w / output w        this wallet coin and its return output
+//   input w+1 / output w+1    the wallet's state NFT (MintyVaultState)
+//   output tx.inputs.length   optional change: BCH-only coin back to this wallet
+//   outputs after that        whatever the pools require (Guanaco fee outputs)
+// Pools come first because Guanaco counts its fee output from the END of the
+// outputs (N-1-i for the pool at input i), so they land at the tail.
+//
+// The change index is tx.inputs.length, always greater than w, so output w is
+// never counted twice. Both contracts compute it the same way.
+//
+// Rate limiting lives in the state contract (budget per time window); this
+// contract has no key for trades: trade() is authorized by the state NFT being
+// spent right after it, and the state contract requires Minty's signature.
+// Exactly one state NFT exists per wallet, so only one wallet coin per
+// transaction can trade.
+//
+//   withdraw()  anyone, no signature: the coin can only go to the user's
+//               fixed withdrawal script, same tokens, fee capped.
+//   withdrawSome(sig)  trading key: part of the coin to the user's fixed
+//               withdrawal script (output i), the rest back into the wallet
+//               (output i+1), same token, fee capped.
+//   trade()     only with this wallet's state NFT at the next input.
+//               Per-trade rules on the coin itself:
+//                 - output w returns to this wallet;
+//                 - output w (+ change) keeps at least input value - maxTradeLossSats;
+//                 - buys: fungible tokens only, allowlist Merkle proof unless
+//                   allowAnyToken;
+//                 - sells: keep the category, give up at most maxSellBps.
+contract MintyVault(
+    // The user's withdrawal locking bytecode. Fixed forever.
+    bytes withdrawLockingBytecode,
+    // This vault's state NFT category (internal byte order), mutable capability.
+    bytes32 stateCategory,
+    // Minty's trading key: only gates merge() here (trades are gated by the
+    // state contract). v1.1 audit: a keyless merge let anyone burn up to
+    // maxWithdrawFee of the user's BCH each time the wallet had 2+ BCH coins.
+    pubkey tradingKey,
+    // Merkle root over sha256(category) leaves, depth 5 (up to 32 tokens).
+    bytes32 allowlistRoot,
+    // 1 = any fungible token, 0 = allowlist only.
+    int allowAnyToken,
+    int maxTradeLossSats,
+    int maxSellBps,
+    int maxWithdrawFee
+) {
+    function trade(bytes proof, int leafIndex) {
+        int w = this.activeInputIndex;
+        // OP_UTXOTOKENCATEGORY appends the capability byte: 0x01 = mutable.
+        require(tx.inputs[w + 1].tokenCategory == stateCategory + 0x01, "wallet state NFT must be the next input");
+
+        require(tx.outputs[w].lockingBytecode == tx.inputs[w].lockingBytecode, "trade output must return to the wallet");
+
+        // Value back in the wallet: output w, plus the change output when it
+        // is a BCH-only coin of this same wallet. Anything else counts as lost.
+        int returned = tx.outputs[w].value;
+        int c = tx.inputs.length;
+        if (tx.outputs.length > c) {
+            if (tx.outputs[c].lockingBytecode == tx.inputs[w].lockingBytecode) {
+                if (tx.outputs[c].tokenCategory == 0x) {
+                    returned = returned + tx.outputs[c].value;
+                }
+            }
+        }
+        require(returned >= tx.inputs[w].value - maxTradeLossSats, "trade loses more BCH than allowed");
+
+        bytes inCategory = tx.inputs[w].tokenCategory;
+        bytes outCategory = tx.outputs[w].tokenCategory;
+
+        if (inCategory == 0x) {
+            if (outCategory != 0x) {
+                require(outCategory.length == 32, "only fungible tokens can be bought");
+                require(tx.outputs[w].nftCommitment == 0x, "only fungible tokens can be bought");
+                if (allowAnyToken != 1) {
+                    require(proof.length == 160, "allowlist proof must be 5 x 32 bytes");
+                    require(leafIndex >= 0, "bad leaf index");
+                    require(leafIndex < 32, "bad leaf index");
+
+                    bytes32 h = sha256(outCategory);
+                    int idx = leafIndex;
+
+                    bytes32 s0, bytes r0 = proof.split(32);
+                    if (idx % 2 == 0) { h = sha256(h + s0); } else { h = sha256(s0 + h); }
+                    idx = idx / 2;
+
+                    bytes32 s1, bytes r1 = r0.split(32);
+                    if (idx % 2 == 0) { h = sha256(h + s1); } else { h = sha256(s1 + h); }
+                    idx = idx / 2;
+
+                    bytes32 s2, bytes r2 = r1.split(32);
+                    if (idx % 2 == 0) { h = sha256(h + s2); } else { h = sha256(s2 + h); }
+                    idx = idx / 2;
+
+                    bytes32 s3, bytes r3 = r2.split(32);
+                    if (idx % 2 == 0) { h = sha256(h + s3); } else { h = sha256(s3 + h); }
+                    idx = idx / 2;
+
+                    bytes32 s4, bytes r4 = r3.split(32);
+                    require(r4.length == 0, "allowlist proof too long");
+                    if (idx % 2 == 0) { h = sha256(h + s4); } else { h = sha256(s4 + h); }
+
+                    require(h == allowlistRoot, "token is not on the allowlist");
+                }
+            }
+        } else {
+            require(tx.inputs[w].nftCommitment == 0x, "NFT coins can only be withdrawn");
+            require(inCategory.length == 32, "NFT coins can only be withdrawn");
+
+            int inAmount = tx.inputs[w].tokenAmount;
+            if (outCategory == 0x) {
+                require(maxSellBps >= 10000, "cannot sell the whole token balance in one trade");
+            } else {
+                require(outCategory == inCategory, "a token coin cannot switch tokens");
+                require(tx.outputs[w].nftCommitment == 0x, "only fungible tokens");
+                require(tx.outputs[w].tokenAmount * 10000 >= inAmount * (10000 - maxSellBps), "sells more tokens than allowed");
+            }
+        }
+    }
+
+    // Housekeeping: combine two BCH-only coins of this vault into one, back
+    // into this vault. Funds can't leave; the fee is capped like a withdrawal.
+    // Needs Minty's trading key so nobody else can burn fees with it.
+    function merge(sig s) {
+        require(checkSig(s, tradingKey), "not the trading key");
+        require(tx.inputs.length == 2, "merge takes exactly two coins");
+        require(tx.outputs.length == 1, "merge makes exactly one coin");
+        bytes self = tx.inputs[this.activeInputIndex].lockingBytecode;
+        require(tx.inputs[0].lockingBytecode == self, "both coins must be this vault's");
+        require(tx.inputs[1].lockingBytecode == self, "both coins must be this vault's");
+        require(tx.inputs[0].tokenCategory == 0x, "only BCH-only coins merge");
+        require(tx.inputs[1].tokenCategory == 0x, "only BCH-only coins merge");
+        require(tx.outputs[0].lockingBytecode == self, "merged coin must stay in the vault");
+        require(tx.outputs[0].tokenCategory == 0x, "merged coin is BCH-only");
+        require(tx.outputs[0].value >= tx.inputs[0].value + tx.inputs[1].value - maxWithdrawFee, "merge fee too high");
+    }
+
+    // Partial withdrawal. Output i pays the user, output i+1 returns the rest
+    // to this wallet; both keep the coin's token category and the token
+    // amounts add up exactly. Only plain fungible / BCH coins (an NFT is
+    // withdrawn whole with withdraw()).
+    function withdrawSome(sig s) {
+        require(checkSig(s, tradingKey), "not the trading key");
+        int i = this.activeInputIndex;
+        require(tx.inputs[i].nftCommitment == 0x, "NFT coins are withdrawn whole");
+        bytes category = tx.inputs[i].tokenCategory;
+        require(category.length == 0 || category.length == 32, "NFT coins are withdrawn whole");
+        require(tx.outputs[i].lockingBytecode == withdrawLockingBytecode, "withdrawals only go to the user's address");
+        require(tx.outputs[i + 1].lockingBytecode == tx.inputs[i].lockingBytecode, "the rest must stay in the wallet");
+        require(tx.outputs[i].tokenCategory == category, "tokens must keep their category");
+        require(tx.outputs[i + 1].tokenCategory == category, "tokens must keep their category");
+        require(tx.outputs[i].tokenAmount + tx.outputs[i + 1].tokenAmount == tx.inputs[i].tokenAmount, "token amounts must add up");
+        require(tx.outputs[i].value + tx.outputs[i + 1].value >= tx.inputs[i].value - maxWithdrawFee, "withdraw fee too high");
+    }
+
+    function withdraw() {
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].lockingBytecode == withdrawLockingBytecode, "withdrawals only go to the user's address");
+        require(tx.outputs[i].value >= tx.inputs[i].value - maxWithdrawFee, "withdraw fee too high");
+        require(tx.outputs[i].tokenCategory == tx.inputs[i].tokenCategory, "tokens must go with the withdrawal");
+        require(tx.outputs[i].tokenAmount == tx.inputs[i].tokenAmount, "tokens must go with the withdrawal");
+        require(tx.outputs[i].nftCommitment == tx.inputs[i].nftCommitment, "tokens must go with the withdrawal");
+    }
+}

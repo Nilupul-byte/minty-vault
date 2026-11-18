@@ -1,0 +1,88 @@
+pragma cashscript ^0.13.0;
+
+// MintyVault v1.3 (state, unchanged since v1.2): holds one wallet's unique state NFT and enforces
+// the trading budget. DRAFT. Not audited. Not for mainnet funds.
+//
+// v1.2: the wallet coin sits right before this input (index w = this - 1),
+// so one trade can include several DEX pools before it (see MintyVault.cash).
+//
+// The NFT commitment is 15 bytes:
+//   windowStart (5 bytes LE, unix time) | spent (8 bytes LE, sats) | count (2 bytes LE)
+//
+// Every trade:
+//   - must be signed by Minty's trading key;
+//   - input w = this - 1 must be a coin of THIS wallet (fundLockingBytecode),
+//     and output w must return to it;
+//   - BCH lost by that coin (input w value - output w value - the change
+//     output at index tx.inputs.length when it is a BCH-only coin of the
+//     wallet; floored at 0) is added to `spent`, and one trade to `count`;
+//   - spent <= maxLossPerWindowSats and count <= maxTradesPerWindow;
+//   - the state NFT continues at the same index, same script, category,
+//     value and token amount, with exactly the updated commitment.
+//
+// The window clock is the transaction's locktime (unix time), pinned with
+// require(tx.time >= now): the node only accepts the transaction once
+// median-time-past has reached `now`. When now >= windowStart + windowSeconds,
+// the window restarts at `now`.
+//
+// There is no other function: the NFT can only ever move as a budgeted trade.
+contract MintyVaultState(
+    bytes fundLockingBytecode,
+    pubkey tradingKey,
+    int maxLossPerWindowSats,
+    int maxTradesPerWindow,
+    int windowSeconds
+) {
+    function trade(sig s) {
+        require(checkSig(s, tradingKey), "not the trading key");
+        int i = this.activeInputIndex;
+        require(i >= 1, "the wallet coin must be right before the state");
+        int w = i - 1;
+        require(tx.inputs[w].lockingBytecode == fundLockingBytecode, "the previous input must be this wallet's coin");
+        require(tx.outputs[w].lockingBytecode == fundLockingBytecode, "the wallet coin must return to the wallet");
+
+        require(tx.outputs[i].lockingBytecode == tx.inputs[i].lockingBytecode, "state must continue");
+        require(tx.outputs[i].tokenCategory == tx.inputs[i].tokenCategory, "state must continue");
+        require(tx.outputs[i].value == tx.inputs[i].value, "state must continue");
+        // ParyonUSD checklist: pin tokenAmount explicitly on the self-replicating output.
+        require(tx.outputs[i].tokenAmount == tx.inputs[i].tokenAmount, "state must continue");
+
+        bytes startB, bytes rest = tx.inputs[i].nftCommitment.split(5);
+        bytes spentB, bytes countB = rest.split(8);
+        require(countB.length == 2, "bad state commitment");
+        int start = int(startB);
+        int spent = int(spentB);
+        int count = int(countB);
+
+        int now = tx.locktime;
+        require(now >= 500000000, "locktime must be a unix time");
+        require(tx.time >= now);
+
+        if (now >= start + windowSeconds) {
+            start = now;
+            spent = 0;
+            count = 0;
+        }
+
+        int returned = tx.outputs[w].value;
+        int c = tx.inputs.length;
+        if (tx.outputs.length > c) {
+            if (tx.outputs[c].lockingBytecode == fundLockingBytecode) {
+                if (tx.outputs[c].tokenCategory == 0x) {
+                    returned = returned + tx.outputs[c].value;
+                }
+            }
+        }
+        int loss = tx.inputs[w].value - returned;
+        if (loss < 0) {
+            loss = 0;
+        }
+        spent = spent + loss;
+        count = count + 1;
+        require(spent <= maxLossPerWindowSats, "trading budget for this window is used up");
+        require(count <= maxTradesPerWindow, "trade count for this window is used up");
+
+        bytes newCommitment = toPaddedBytes(start, 5) + toPaddedBytes(spent, 8) + toPaddedBytes(count, 2);
+        require(tx.outputs[i].nftCommitment == newCommitment, "state commitment must be updated exactly");
+    }
+}
