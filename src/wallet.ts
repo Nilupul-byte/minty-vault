@@ -13,7 +13,7 @@ import { binToHex, cashAddressToLockingBytecode, createVirtualMachineBch2026, de
 import fundArtifact from '../contracts/MintyVault.json' with { type: 'json' };
 import stateArtifact from '../contracts/MintyVaultState.json' with { type: 'json' };
 import { allowlistProof, categoryInternalBytes } from './allowlist.js';
-import { poolLabel, poolLock, poolModel, poolTradeUnlocker, quotePool, spotPrice, type Pool, type TradeSide } from './pools.js';
+import { MAX_POOLS_PER_TRADE, poolLabel, poolLock, poolModel, poolTradeUnlocker, quotePool, spotPrice, type Pool, type TradeSide } from './pools.js';
 
 export const DUST_BCH = 546n;
 /** A token output needs a little more than plain BCH dust. */
@@ -229,8 +229,8 @@ export interface TradeLegIn {
   amount: bigint;
 }
 
-/** Most pools one trade fills across (keeps the tx small and the search fast). */
-export const MAX_POOLS = 3;
+/** Most pools one trade fills across (see MAX_POOLS_PER_TRADE in pools.ts). */
+export const MAX_POOLS = MAX_POOLS_PER_TRADE;
 
 export interface TradeArgs {
   provider: NetworkProvider;

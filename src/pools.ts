@@ -196,6 +196,16 @@ export function poolLabel(pool: Pool): string {
 // ---- Quotes ----
 
 export const DUST = 546n;
+
+/**
+ * Most pools one trade fills across, atomically (router default + builder cap).
+ * 10 since 2026-11-20: on mainnet, mid-cap tokens spread liquidity over many
+ * similar pools, and 10 legs beat 3 by ~1-3% at 1 BCH and ~5-14% at 5 BCH
+ * (docs/history/design-log.md). The router only adds a pool when the better
+ * price beats its ~300-sat extra miner fee, so small orders stay single-pool.
+ * The contracts have no limit of their own (pools are inputs 0..w-1).
+ */
+export const MAX_POOLS_PER_TRADE = 10;
 /** A pool must keep at least this much BCH (token-output dust). */
 const POOL_MIN_SATS = 800n;
 

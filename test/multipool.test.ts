@@ -139,12 +139,56 @@ describe('one trade, several pools (v1.2)', () => {
     expect(String(r)).toMatch(/input index 1/);
   });
 
-  it('builder limits: 1..3 pools, one token, no pool coin twice', () => {
+  it('ten pools (Cauldron + every Guanaco tier + the oldest script) in ONE tx: buy then sell, VM-valid, fees line up', () => {
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/guanaco-mainnet.json', import.meta.url), 'utf-8')) as { pools: Array<{ redeemScript: string }> };
+    const lastScript = fx.pools.map(x => hexToBin(x.redeemScript)).find(r => parsePoolScript(r)?.model.protocol?.index === 'last')!;
+    const oldest: Pool = { ownerPkh: parsePoolScript(lastScript)!.ownerPkh, redeemScript: lastScript, utxo: { txid: fakeTxid(), vout: 0, satoshis: 10n ** 11n, token: { category: TOKEN, amount: 10n ** 14n } } };
+    const pools = [
+      CAULDRON(10n ** 9n, 10n ** 12n), CAULDRON(8n * 10n ** 8n, 8n * 10n ** 11n), CAULDRON(6n * 10n ** 8n, 6n * 10n ** 11n),
+      ...[0, 1, 2, 3, 4, 5].map(l => GUANACO(l, 5n * 10n ** 8n, 5n * 10n ** 11n)),
+      oldest,
+    ];
+    expect(pools).toHaveLength(MAX_POOLS);
+    const p = { ...BASE, maxTradeLossSats: 10n ** 10n, maxLossPerWindowSats: 10n ** 11n };
+    const g = buildGenesis({ provider: new MockNetworkProvider({ vmTarget: 'BCH_2026_05' }), base: p, operatorUtxo: { txid: fakeTxid(), vout: 0, satoshis: 100_000n }, operatorSigner: OP.signer, operatorAddress: (encodeCashAddress({ prefix: 'bchtest', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address });
+    const w = { ...world(), params: g.params, c: g.contracts };
+    const st: Utxo = { txid: txidOf(g.tx.build()), vout: 1, satoshis: 1_000n, token: { category: g.params.stateCategory, amount: 0n, nft: { capability: 'mutable', commitment: '00'.repeat(15) } } };
+    const v: Utxo = { txid: fakeTxid(), vout: 0, satoshis: 2n * 10n ** 9n };
+    // Oldest script's fee must reach dust: give it a big enough leg.
+    const oldAmt = (5_600n * 10n * poolModel(oldest).feeDen) / poolModel(oldest).feeNum + 1_000_000n;
+    const buy = buildTrade({ ...common(w), vaultUtxo: v, stateUtxo: st, legs: pools.map(pool => ({ pool, amount: pool === oldest ? oldAmt : 2_000_000n })), side: 'buy', minOut: 1n });
+    expect(buy.legs).toHaveLength(10);
+    expect(buy.legs[0].pool).toBe(oldest); // 'last'-fee script first, so its fee lands at N-1
+    expect(scriptCheck(buy.tx.build(), sourcesOf(w, buy, v, st))).toBe(true);
+    const tx = decode(buy.tx.build());
+    const N = tx.outputs.length;
+    // Every fee-taking pool at input i gets its fee at output N-1-i (the oldest one: N-1).
+    buy.legs.forEach((l, i) => {
+      const m = poolModel(l.pool);
+      if (m.protocol) expect(binToHex(tx.outputs[N - 1 - i].lockingBytecode)).toBe(binToHex(m.protocol.lockingBytecode));
+    });
+    expect(buy.layout).toEqual({ wallet: 10, state: 11, change: 12 });
+    expect(buy.tx.build().length / 2).toBeLessThan(6_000); // ~200-280 B per extra leg (measured), far under the 100 kB standard limit
+
+    // Sell everything back through the same ten pools (their new coins).
+    const txid = txidOf(buy.tx.build());
+    const coin: Utxo = { txid, ...buy.nextVaultOutput };
+    const st2: Utxo = { txid, ...buy.nextStateOutput };
+    const pools2 = buy.legs.map(l => ({ ...l.pool, utxo: { txid, ...l.next } }));
+    const each = buy.tokens / 10n;
+    const amounts = pools2.map(pl => (pl.redeemScript === lastScript ? buy.tokens - each * 9n : each));
+    const sell = buildTrade({ ...common(w), vaultUtxo: coin, stateUtxo: st2, legs: pools2.map((pool, i) => ({ pool, amount: amounts[i] })), side: 'sell', minOut: 1n });
+    expect(scriptCheck(sell.tx.build(), sourcesOf(w, sell, coin, st2))).toBe(true);
+    expect(sell.tokens).toBe(buy.tokens);
+    expect(decodeState(sell.nextStateOutput.token!.nft!.commitment).count).toBe(2n);
+  });
+
+  it('builder limits: 1..10 pools, one token, no pool coin twice', () => {
     const w = world();
     const v: Utxo = { txid: fakeTxid(), vout: 0, satoshis: 5_000_000n };
     const p = () => CAULDRON(10n ** 9n, 10n ** 12n);
-    expect(MAX_POOLS).toBe(3);
-    expect(() => buildTrade({ ...common(w), vaultUtxo: v, stateUtxo: w.state, legs: [1, 2, 3, 4].map(() => ({ pool: p(), amount: 10_000n })), side: 'buy', minOut: 1n })).toThrow(/1 to 3 pools/);
+    expect(MAX_POOLS).toBe(10);
+    expect(() => buildTrade({ ...common(w), vaultUtxo: v, stateUtxo: w.state, legs: Array.from({ length: 11 }, () => ({ pool: p(), amount: 10_000n })), side: 'buy', minOut: 1n })).toThrow(/1 to 10 pools/);
     const same = p();
     expect(() => buildTrade({ ...common(w), vaultUtxo: v, stateUtxo: w.state, legs: [{ pool: same, amount: 10_000n }, { pool: same, amount: 10_000n }], side: 'buy', minOut: 1n })).toThrow(/twice/);
     const other: Pool = { ownerPkh: OWNER.pkh, utxo: { txid: fakeTxid(), vout: 0, satoshis: 10n ** 9n, token: { category: 'b2'.repeat(32), amount: 10n ** 12n } } };

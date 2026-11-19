@@ -189,3 +189,21 @@ One trade can fill across up to 3 pools (Cauldron and Guanaco mixed) in **one** 
 - **Known limit:** an immutable NFT with an empty commitment looks exactly like a fungible-only coin to introspection (no capability byte), so `withdraw`/`withdrawSome` cannot tell whether such an NFT is being dropped. The trading flow never buys NFTs; it only matters if a user deposits one.
 - **Tests:** `test/withdraw-some.test.ts` (honest cases, refusals, and every diversion refused). 90 tests in all.
 - **Chipnet (a test wallet, genesis `81fd4935…`):** withdraw exactly 0.01 tBCH (`aa4bb4cc…`), and withdraw 10% of TEST (`1cd3861a…`).
+
+## 2026-11-20: up to 10 pools per trade
+
+Question: is the 3-pool cap leaving money on the table? Ran our router read-only on live mainnet pools (Cauldron TVL feed `indexer.riften.net/cauldron/tvl`, then `discoverPoolScripts` + Electrum) for the 8 biggest tokens, comparing maxLegs 1/2/3/5/10 at 0.01-20 BCH, after the 300-sat leg cost. Results vs 3 legs (buy; sells are symmetric):
+
+| token | pools (>=1 BCH) | BCH side | 0.1 BCH | 1 BCH | 5 BCH |
+|---|---|---|---|---|---|
+| 5e4a058f | 12 (4) | 816 | 0 | 0 | +0.05% |
+| 2469acc5 | 58 (16) | 519 | 0 | +0.10% | +0.28% |
+| 41b596d7 | 21 (9) | 416 | 0 | +0.03% | +0.17% |
+| 7fa887fd | 13 (9 equal ~18 BCH) | 134 | +0.10% | +1.04% | +5.1% |
+| 5932b2fd | 10 (1 dominant) | 97 | 0 | 0 | 0 |
+| b38a33f7 | 47 (7) | 80 | 0 | +0.10% | +0.46% |
+| d9ab24ed | 87 (11) | 41 | +0.27% | +2.9% | +12.7% |
+| 963dbc7d | 31 (9) | 40 | +0.31% | +3.2% | +14.4% |
+
+Most of the gain is reached by 5 legs; 10 still adds on the most fragmented tokens. Contracts have no pool limit (pools are inputs 0..w-1), so this is library-only: `MAX_POOLS_PER_TRADE = 10`. Measured tx sizes (buy): Cauldron 1/2/5/10 legs = 1,942/2,139/2,734/3,719 B; Guanaco 2,020/2,295/3,124/4,499 B, i.e. ~200-280 B per extra leg, so the router's 300-sat `legCost` is conservative and a 10-leg trade stays far under the 100 kB standard limit. Found on the way: the router could pick two oldest-Guanaco pools, which the builder refuses; fixed.
+

@@ -80,7 +80,7 @@ k+1        state NFT           k+1        state NFT (budget updated)
                                …          Guanaco protocol-fee outputs (tail)
 ```
 
-- **1 to 3 pools per trade, all-or-nothing:** if any pool's own rule fails, the whole transaction is invalid.
+- **1 to 10 pools per trade (`MAX_POOLS_PER_TRADE`, a library limit; the contracts have none), all-or-nothing:** if any pool's own rule fails, the whole transaction is invalid.
 - **Pools come first** because Guanaco requires the protocol fee for the pool at input `i` at output `N-1-i`, counted from the end. Fee-taking pools go first, so their fee outputs fill the tail exactly. The oldest Guanaco script wants its fee at `N-1` and must be the first pool (at most one per trade).
 - **The change index is `tx.inputs.length`**, so both contracts find it without arguments, and it can never equal `w` (no double counting). An extra input shifts it, which makes the trading coin itself refuse the transaction.
 - **A platform fee**, when present, sits after the change slot and before the Guanaco fee outputs. It counts as BCH lost (budget and per-trade cap).
@@ -102,7 +102,7 @@ A coin can carry BCH plus at most one token category. A buy turns a BCH coin int
 
 Quotes are exact integer searches against these inequalities. **Every transaction a builder returns has first passed the BCH 2026 VM** (`scriptCheck` in `src/wallet.ts`), so a misread pool can only fail to trade, never trade wrongly.
 
-**Routing** (`src/router.ts`): compares the best single pool with greedy splits across 2-3 pools. Each extra pool is charged ~300 sats of transaction size, and a split must beat the best single pool by 0.1%.
+**Routing** (`src/router.ts`): compares the best single pool with greedy splits across 2-10 pools (`MAX_POOLS_PER_TRADE`). Each extra pool is charged ~300 sats of transaction size, and a split must beat the best single pool by 0.1%. At most one pool of the oldest Guanaco script per trade (its fee output must be the last one).
 
 **Discovery** (`src/discovery.ts`): Cauldron's indexer, plus, on mainnet, every unspent P2SH32 coin of the token found via Chaingraph, with its script recovered from the transaction that created it. Discovery only points at pools; coins are always read from Electrum.
 

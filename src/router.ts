@@ -4,7 +4,7 @@
 // Guanaco pools, a protocol-fee output). For an order the router compares:
 //   - the whole order through each single pool (lower fee can beat depth for
 //     small orders, depth wins for large ones), and
-//   - splitting it across 2..maxLegs pools, allocated greedily in small
+//   - splitting it across 2..maxLegs pools (default MAX_POOLS_PER_TRADE), allocated greedily in small
 //     slices to whichever pool gives the most for the next slice. Each curve
 //     gets worse the more you push into it (concave), so this converges on
 //     the split where every used pool ends at the same marginal price.
@@ -15,7 +15,7 @@
 // split when that still comes out ahead.
 //
 // Pure: no network. The signer re-runs it on fresh chain reads.
-import { quotePool, type Pool, type TradeSide } from './pools.js';
+import { MAX_POOLS_PER_TRADE, poolModel, quotePool, type Pool, type TradeSide } from './pools.js';
 
 export interface RouteLeg {
   pool: Pool;
@@ -40,7 +40,7 @@ export interface Route {
 export interface RouteOptions {
   /** Extra miner fee of one more pool in the trade (sats). Default 300. */
   legCost?: bigint;
-  /** Most pools one order is split across. Default 3. */
+  /** Most pools one order is split across. Default MAX_POOLS_PER_TRADE (10). */
   maxLegs?: number;
   /** Slices for the greedy split. Default 40. */
   steps?: number;
@@ -81,7 +81,10 @@ export function legFor(pool: Pool, side: TradeSide, size: bigint): RouteLeg | nu
 export function bestRoute(allPools: Pool[], side: TradeSide, size: bigint, opts: RouteOptions = {}): Route | null {
   const pools = [...allPools].sort((a, b) => (b.utxo.satoshis > a.utxo.satoshis ? 1 : b.utxo.satoshis < a.utxo.satoshis ? -1 : 0)).slice(0, opts.maxPools ?? 16);
   const legCost = opts.legCost ?? 300n;
-  const maxLegs = Math.min(opts.maxLegs ?? 3, pools.length);
+  const maxLegs = Math.min(opts.maxLegs ?? MAX_POOLS_PER_TRADE, pools.length);
+  // The oldest Guanaco script pays its fee at the LAST output, so one trade can
+  // hold at most one of them (the builder refuses two): never route into a second.
+  const oldest = pools.map(p => { try { return poolModel(p).protocol?.index === 'last'; } catch { return false; } });
   const steps = BigInt(opts.steps ?? 40);
 
   let best: Route | null = null;
@@ -105,6 +108,7 @@ export function bestRoute(allPools: Pool[], side: TradeSide, size: bigint, opts:
       let pick = -1, gain = -1n, pickOut = 0n;
       for (let j = 0; j < pools.length; j++) {
         if (!alloc.has(j) && alloc.size >= k) continue;
+        if (!alloc.has(j) && oldest[j] && [...alloc.keys()].some(i => oldest[i])) continue;
         const leg = legFor(pools[j], side, (alloc.get(j) ?? 0n) + add);
         if (!leg) continue;
         const g = leg.out - (outOf.get(j) ?? 0n);

@@ -1,7 +1,8 @@
 // Router: best single pool vs a split, against brute force.
 import { describe, it, expect } from 'vitest';
-import { hash160, secp256k1 } from '@bitauth/libauth';
-import { guanacoRedeemScript, type Pool } from '../src/pools.js';
+import { readFileSync } from 'node:fs';
+import { hash160, hexToBin, secp256k1 } from '@bitauth/libauth';
+import { guanacoRedeemScript, MAX_POOLS_PER_TRADE, parsePoolScript, poolModel, type Pool } from '../src/pools.js';
 import { bestRoute, legFor } from '../src/router.js';
 
 const PKH = hash160(secp256k1.derivePublicKeyCompressed(new Uint8Array(32).fill(0x33)) as Uint8Array);
@@ -63,5 +64,29 @@ describe('bestRoute', () => {
   it('no pool that can fill it -> null', () => {
     expect(bestRoute([cauldron(10_000n, 10n)], 'buy', 1n)).toBeNull();
     expect(bestRoute([], 'sell', 10n)).toBeNull();
+  });
+
+  it('fragmented liquidity (12 equal pools): a big order uses up to MAX_POOLS_PER_TRADE (10) and beats 3', () => {
+    const pools = Array.from({ length: 12 }, () => cauldron(18n * BCH, 18n * 10n ** 11n));
+    const r10 = bestRoute(pools, 'buy', 5n * BCH)!;
+    const r3 = bestRoute(pools, 'buy', 5n * BCH, { maxLegs: 3 })!;
+    expect(MAX_POOLS_PER_TRADE).toBe(10);
+    expect(r10.legs.length).toBeGreaterThan(3);
+    expect(r10.legs.length).toBeLessThanOrEqual(10);
+    expect(r10.out > r3.out).toBe(true);
+    expect(Number(r10.out - r3.out) / Number(r3.out)).toBeGreaterThan(0.01); // >1% better here
+    // A small order still goes through one pool (extra legs cost more than they save).
+    expect(bestRoute(pools, 'buy', 1_000_000n)!.legs).toHaveLength(1);
+  });
+
+  it('never routes through two pools of the oldest Guanaco script (its fee must be the last output)', () => {
+    const fx = JSON.parse(readFileSync(new URL('./fixtures/guanaco-mainnet.json', import.meta.url), 'utf-8')) as { pools: Array<{ redeemScript: string }> };
+    const last = fx.pools.map(x => hexToBin(x.redeemScript)).find(r => parsePoolScript(r)?.model.protocol?.index === 'last')!;
+    const old = (): Pool => ({ ownerPkh: parsePoolScript(last)!.ownerPkh, redeemScript: last, utxo: utxo(20n * BCH, 20n * 10n ** 11n) });
+    const pools = [old(), old(), old(), cauldron(BCH, 10n ** 11n)];
+    for (const side of ['buy', 'sell'] as const) {
+      const r = bestRoute(pools, side, side === 'buy' ? 10n * BCH : 10n * 10n ** 11n)!;
+      expect(r.legs.filter(l => poolModel(l.pool).protocol?.index === 'last')).toHaveLength(1);
+    }
   });
 });
