@@ -3,3 +3,8 @@ node_modules/
 *.log
 .DS_Store
 .chipnet/
+
+# Local Claude Code config (not part of the public repo)
+CLAUDE.md
+.claude/skills/
+SKILL.md
