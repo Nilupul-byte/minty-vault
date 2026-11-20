@@ -43,7 +43,7 @@ export function buildRescueFile(record: WalletJson, provider: NetworkProvider, e
     ...(extra.genesisTxid ? { genesisTxid: extra.genesisTxid } : {}),
     howToRescue: [
       'You do not need Minty or any key to get your funds out.',
-      'Option 1: npm run rescue -- <this file> --network chipnet --broadcast  (minty-vault repo)',
+      `Option 1: npm run rescue -- <this file> --network ${extra.network} --broadcast  (minty-vault repo)`,
       'Option 2: build a transaction spending each wallet coin with the unlocking script above, each paying your withdrawal address with its own tokens.',
       'Lost this file? npm run rescue -- --find <your withdrawal address> --operator <operatorAddress> rebuilds your wallets from the chain.',
     ],

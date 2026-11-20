@@ -99,3 +99,8 @@ External audit of v1.1 (both contracts + builders + signer), legal review (bound
 - #4 (withdraw griefing): unchanged, now bounded by 4,000 sats per coin.
 
 **Current test evidence:** 95 tests in this repository (VM-verified), including trades through all 23 Guanaco pool scripts found on mainnet, multi-pool and `MockNetworkProvider` chains, partial-withdraw attacks, and property-based fuzzing. Reproducible build: `npm run verify`.
+
+## Addendum: routing across up to 10 pools (2026-11-20)
+
+Library-only change (`MAX_POOLS_PER_TRADE` = 10 for the router and the builder); the contracts and their fingerprints are unchanged, since a trade's pools are simply inputs `0..w-1`. Found and fixed on the way: the router could choose two pools of the oldest Guanaco script, whose protocol fee must be the last output, a layout the builder already refused. No funds were ever at risk (the trade would have been refused before signing); the router now never selects a second such pool. New tests: a VM-verified 10-pool buy and sell through Cauldron, Guanaco tiers 0-5 and the oldest script, the 1..10 builder limit, and router cases for fragmented liquidity and the oldest-script rule (both fail on the previous router). Residual risk #1 (no price floor on sells) is unchanged by this.
+

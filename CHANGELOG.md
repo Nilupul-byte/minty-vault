@@ -2,6 +2,10 @@
 
 All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version ran on **chipnet** (Bitcoin Cash testnet); txids below are chipnet. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
 
+## Rescue file: network-aware hint (library, 2026-11-20, no contract change)
+
+- `buildRescueFile`: the "Option 1" rescue command now names the wallet's own network (`--network mainnet` or `chipnet`) instead of always `chipnet`.
+
 ## Routing: up to 10 pools per trade (library, 2026-11-20, no contract change)
 
 - `MAX_POOLS_PER_TRADE = 10` (was 3) for the router default and the builder cap. Read-only study on live mainnet pools (8 biggest tokens by Cauldron liquidity): mid-cap tokens spread liquidity over many similar pools, and 10 legs beat 3 by ~0.3% at 0.1 BCH, ~1-3% at 1 BCH, ~5-14% at 5 BCH; tokens with 1-2 dominant pools gain ~0. Orders of 0.01 BCH never split.
