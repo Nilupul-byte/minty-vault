@@ -75,7 +75,7 @@ async function status() {
 async function swap(side: 'pump' | 'dump', amount: bigint) {
   const p = await poolUtxo();
   if (!p) throw new Error('no pool');
-  const fee = 1_500n;
+  let fee = 1_500n;
   const tb = new TransactionBuilder({ provider }).addInput(p, poolTradeUnlocker(ownerPkh));
   const coins = await provider.getUtxos(keys.user.address);
   if (side === 'pump') {
@@ -86,7 +86,8 @@ async function swap(side: 'pump' | 'dump', amount: bigint) {
       .addOutput({ to: poolLock, amount: q.poolOutSats, token: { category, amount: q.poolOutTokens } })
       .addOutput({ to: keys.user.tokenAddress, amount: 1_000n, token: { category, amount: q.tokens } })
       .addOutput({ to: keys.user.address, amount: bch.satoshis - amount - fee - 1_000n });
-    const sent = await tb.send();
+    // Raw broadcast: send() hides the node's error for custom (pool) unlockers.
+    const sent = { txid: await provider.sendRawTransaction(tb.build()) };
     console.log(`pump: paid ${amount} sats for ${q.tokens} tokens. price ${spotPrice(p.satoshis, p.token!.amount).toFixed(6)} -> ${spotPrice(q.poolOutSats, q.poolOutTokens).toFixed(6)}  ${EXPLORER}${sent.txid}`);
   } else {
     const tok = coins.filter(u => u.token?.category === category && !u.token.nft);
@@ -94,13 +95,14 @@ async function swap(side: 'pump' | 'dump', amount: bigint) {
     if (have < amount) throw new Error(`trader holds only ${have} tokens`);
     const bch = coins.filter(u => !u.token).sort((a, b) => Number(b.satoshis - a.satoshis))[0];
     const q = quoteSell(p.satoshis, p.token!.amount, amount);
+    fee = 1_500n + 200n * BigInt(tok.length + 1); // each P2PKH input ~150 bytes at 1 sat/byte
     for (const u of tok) tb.addInput(u, user.unlockP2PKH());
     tb.addInput(bch, user.unlockP2PKH());
     const inSats = tok.reduce((t, u) => t + u.satoshis, 0n) + bch.satoshis;
     tb.addOutput({ to: poolLock, amount: q.poolOutSats, token: { category, amount: q.poolOutTokens } });
     if (have > amount) tb.addOutput({ to: keys.user.tokenAddress, amount: 1_000n, token: { category, amount: have - amount } });
     tb.addOutput({ to: keys.user.address, amount: inSats + q.sats - fee - (have > amount ? 1_000n : 0n) });
-    const sent = await tb.send();
+    const sent = { txid: await provider.sendRawTransaction(tb.build()) };
     console.log(`dump: sold ${amount} tokens for ${q.sats} sats. price ${spotPrice(p.satoshis, p.token!.amount).toFixed(6)} -> ${spotPrice(q.poolOutSats, q.poolOutTokens).toFixed(6)}  ${EXPLORER}${sent.txid}`);
   }
 }
