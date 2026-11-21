@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { ElectrumNetworkProvider, type Contract, type Utxo } from 'cashscript';
 import { buildWithdraw, walletContracts, paramsFromJson, type WalletParams } from '../src/wallet.js';
 import { findWalletsOnChain, verifyRescueFile, RESCUE_FORMAT, type RescueFile } from '../src/rescue.js';
+import { buildRefundOrder, findOpenOrders } from '../src/order.js';
 
 const argv = process.argv.slice(2);
 const arg = (name: string) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -26,11 +27,11 @@ const network = (arg('--network') ?? (arg('--find')?.startsWith('bchtest:') ? 'c
 const hostname = arg('--electrum');
 const provider = new ElectrumNetworkProvider(network, hostname ? { hostname } : undefined);
 
-type Wallet = { label: string; fund: Contract; build: (utxos: Utxo[]) => { build(): string } };
+type Wallet = { label: string; fund: Contract; build: (utxos: Utxo[]) => { build(): string }; orders: () => ReturnType<typeof findOpenOrders> };
 
 function wallet(p: WalletParams, label: string): Wallet {
   const contracts = walletContracts(p, provider);
-  return { label, fund: contracts.fund, build: utxos => buildWithdraw({ provider, params: p, contracts, utxos }) };
+  return { label, fund: contracts.fund, build: utxos => buildWithdraw({ provider, params: p, contracts, utxos }), orders: () => findOpenOrders(provider, p, contracts) };
 }
 
 async function wallets(): Promise<Wallet[]> {
@@ -55,6 +56,14 @@ async function wallets(): Promise<Wallet[]> {
 
 for (const w of await wallets()) {
   console.log(`${w.label}: ${w.fund.address}`);
+  // Open limit orders: refunded keylessly to your address (each opens refundDelay blocks after it was placed).
+  for (const { order, utxo } of await w.orders()) {
+    console.log(`  open ${order.side} order ${utxo.txid}:${utxo.vout}: ${utxo.satoshis} sats${utxo.token ? ` + ${utxo.token.amount} tokens` : ''}`);
+    const hex = buildRefundOrder({ provider, order, orderUtxo: utxo }).build();
+    if (!broadcast) { console.log('  [dry run] refund tx ready. Re-run with --broadcast to send.'); continue; }
+    try { console.log(`  Refunded: ${await provider.sendRawTransaction(hex)}`); }
+    catch (e) { console.log(`  Not yet: ${String(e).includes('BIP68') ? `the refund opens ${order.refundDelay} blocks after the order was placed` : String(e).slice(0, 120)}`); }
+  }
   const utxos = await w.fund.getUtxos();
   if (utxos.length === 0) { console.log('  empty, nothing to do'); continue; }
   const total = utxos.reduce((t, u) => t + u.satoshis, 0n);

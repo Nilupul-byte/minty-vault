@@ -104,3 +104,34 @@ External audit of v1.1 (both contracts + builders + signer), legal review (bound
 
 Library-only change (`MAX_POOLS_PER_TRADE` = 10 for the router and the builder); the contracts and their fingerprints are unchanged, since a trade's pools are simply inputs `0..w-1`. Found and fixed on the way: the router could choose two pools of the oldest Guanaco script, whose protocol fee must be the last output, a layout the builder already refused. No funds were ever at risk (the trade would have been refused before signing); the router now never selects a second such pool. New tests: a VM-verified 10-pool buy and sell through Cauldron, Guanaco tiers 0-5 and the oldest script, the 1..10 builder limit, and router cases for fragmented liquidity and the oldest-script rule (both fail on the previous router). Residual risk #1 (no price floor on sells) is unchanged by this.
 
+
+## Addendum: on-chain limit orders, MintyOrder v1 (2026-11-21)
+
+New contract `contracts/MintyOrder.cash` + builders `src/order.ts`. **The wallet contracts are unchanged** (fingerprints as above): an order is funded by an ordinary budgeted `MintyVault.trade()` whose value goes to the order coin, so it adds no new way for value to leave a wallet. Reviewed with the same method as v1.1: CashMint `/cashscript-contract-audit` + `/bonding-contract-security-review` checklists, the four Bitcoin Cash Research threads (1553 contract safety, 1423 calculated outputs, 1142 UnspentPhi, 916 anyone-can-spend), the ParyonUSD per-output 5-check and the NexOps / ParyonUSD-derived findings.
+
+**Per-branch 5-check (output `i` = `this.activeInputIndex` in every branch):**
+
+| Branch | lockingBytecode | tokenCategory | value | tokenAmount | nftCommitment |
+|---|---|---|---|---|---|
+| `fill` buy | `== wallet` | full `== category` (32 bytes: fungible, no capability) | `>= minCoinSats` | `>= minOut` | `== 0x` |
+| `fill` sell | `== wallet` | `== 0x` (input pinned `== category`) | `>= minOut` | `== 0` | `== 0x` |
+| `cancel` (key) | `== wallet` | `== input` (full, keeps capability) | `>= input - maxFee` | `== input` | `== input` |
+| `refund` (no key, CSV) | `== owner` | `== input` | `>= input - maxFee` | `== input` | `== input` |
+
+- **Calculated outputs (BCR 1423 / 1142):** no literal indices; every read is `[this.activeInputIndex]`. VM test: two order coins in one tx cannot share one payment.
+- **Pubkey authentication:** `cancel` checks against the constructor `tradingKey` (this wallet's key).
+- **Timelocks:** `refund` uses `this.age` (CSV, BIP68 block-based): the builder sets tx version 2 and the input's sequence; VM tests show a smaller sequence and a disabled one both fail. No absolute locktime. Compiler flags: `enforceFunctionParameterTypes`, `enforceLocktimeGuard` on.
+- **Anyone-can-spend (BCR 916):** `fill` and `refund` are permissionless. A fill pays its own fee out of the order coin; whoever fills can only ever pay the wallet at least the owner's price. A refund only pays the owner.
+- **Chipnet E2E** (`scripts/chipnet-orders.ts`): place → fill through a real Cauldron pool → take-profit refused below price → cancel → keyless refund (node refused it before the delay: `non-BIP68-final`) → keyless withdraw of the wallet.
+
+| # | Severity | Layer | Finding | Status |
+|---|---|---|---|---|
+| O1 | Low | contract | A keyless refund available at once let anyone force-cancel a fresh order and burn up to `maxFee` each time (griefing, same class as v1.1 #4). | **Fixed before deploy**: `refund` needs the coin to be `refundDelay` blocks old (default 144, ~1 day on mainnet); Minty's `cancel` is instant. `maxFee` lowered to 1,000 sats. Tested (VM + chipnet). |
+| O2 | Medium | design | The wallet's on-chain **allowlist** checks only what a wallet coin receives in a trade. An order's funding trade sends BCH out; the tokens arrive later in a fill, so for limit buys the allowlist is enforced by the signer (policy), not on-chain. Losses stay bounded by the per-trade cap and the daily budget, exactly like any funding trade. | **Accepted, documented**. A "Top list" wallet's promise is weaker for limit buys; a future wallet version could bind order outputs. |
+| O3 | Low | design | Placing an order spends the daily budget like a spot trade; a cancel does not give it back (the budget only counts BCH that left). | Accepted, documented in the bot. |
+| O4 | Info | protocol | An immutable NFT with an empty commitment of the order's category is indistinguishable from "no NFT" by introspection, so a fill could add one to the payment. Only that token's minting-baton holder can make one; it is harmless to the owner. | Accepted (VM limitation). |
+| O5 | Low | app | A take-profit is funded from a token coin, which holds only 3,000 sats: the operator adds an input that pays the miner fee and the order coin's 2,000 sats (~4,000 sats per take-profit to Minty). Bounded by the per-wallet daily trade count. | Accepted; watch operator balance. |
+| O6 | Low | app | The rescue tool's `--find` rebuilds wallets from the chain but does not list open orders yet (their parameters are in the funding tx's `OP_RETURN "MNTO"`). The bot returns order coins on cancel/expiry, and any order can be refunded keylessly with its parameters. | Follow-up: extend `npm run rescue -- --find`. |
+| O7 | Info | app | Defense in depth: the signer refuses an order whose price is under half of the current market (a giveaway a compromised bot might place). | Implemented, tested. |
+
+**Price improvement:** a fill passes every token (buy) or every sat (sell, minus Minty's 1% and the network fee) to the wallet; the contract only guarantees the floor.

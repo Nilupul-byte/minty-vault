@@ -329,7 +329,7 @@ export function scriptCheck(hex: string, sources: Source[]): true | string {
  * only one per trade), so fee-taking pools go first and their fee outputs fill
  * the tail exactly; pools without a fee go after them.
  */
-function orderLegs(legs: TradeLegIn[]): TradeLegIn[] {
+export function orderLegs(legs: TradeLegIn[]): TradeLegIn[] {
   const rank = (l: TradeLegIn) => { const p = poolModel(l.pool).protocol; return !p ? 2 : p.index === 'last' ? 0 : 1; };
   const sorted = [...legs].sort((a, b) => rank(a) - rank(b));
   if (sorted.filter(l => rank(l) === 0).length > 1) throw new Error('at most one pool of the oldest Guanaco version per trade');

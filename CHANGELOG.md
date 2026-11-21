@@ -2,6 +2,13 @@
 
 All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version ran on **chipnet** (Bitcoin Cash testnet); txids below are chipnet. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
 
+## MintyOrder v1: on-chain limit orders (2026-11-21, new contract; wallet contracts unchanged)
+
+- New `contracts/MintyOrder.cash`: a limit buy or take-profit is one coin that anyone may fill only by paying the owner's wallet at least the order's price; Minty's key can cancel it back into the wallet; anyone can refund it to the owner's own address after `refundDelay` blocks (CSV, default 144).
+- `src/order.ts`: `buildPlaceOrder` (a budgeted wallet trade into the order coin, `OP_RETURN "MNTO"` backup), `buildFillOrder` (through 1-10 pools, all proceeds to the wallet), `buildCancelOrder`, `buildRefundOrder`. Every tx is VM-checked.
+- Tests: 17 VM tests incl. attacks (wrong payee, too few tokens, wrong token, shared payment across two orders, underpaid sell, wrong key, early refund). Chipnet run: `scripts/chipnet-orders.ts`.
+- Review: `docs/INTERNAL-REVIEW.md` addendum (findings O1-O7).
+
 ## Rescue file: network-aware hint (library, 2026-11-20, no contract change)
 
 - `buildRescueFile`: the "Option 1" rescue command now names the wallet's own network (`--network mainnet` or `chipnet`) instead of always `chipnet`.

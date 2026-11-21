@@ -106,9 +106,26 @@ Quotes are exact integer searches against these inequalities. **Every transactio
 
 **Discovery** (`src/discovery.ts`): Cauldron's indexer, plus, on mainnet, every unspent P2SH32 coin of the token found via Chaingraph, with its script recovered from the transaction that created it. Discovery only points at pools; coins are always read from Electrum.
 
+## On-chain limit orders (`MintyOrder`)
+
+A third contract, one coin per order, bound to one wallet by its parameters: `walletLockingBytecode`, `ownerLockingBytecode` (the wallet's withdrawal script), `tradingKey`, `category`, `isBuy`, `minOut`, `minCoinSats`, `maxFee`, `refundDelay`.
+
+| Function | Who | Rule (output `i` = this input's index) |
+|---|---|---|
+| `fill()` | anyone | Buy: the coin is BCH-only; output `i` pays the wallet ≥ `minOut` fungible tokens of `category` and ≥ `minCoinSats`. Sell: the coin holds `category`; output `i` pays the wallet ≥ `minOut` sats, BCH only. No NFT on the payment. |
+| `cancel(sig)` | trading key | Output `i`: the same coin back into the wallet, fee ≤ `maxFee`. |
+| `refund()` | anyone, no key | After `refundDelay` blocks (CSV): the same coin to the owner's own address, fee ≤ `maxFee`. |
+
+**Placing** is an ordinary `MintyVault.trade()` (budgeted by the state NFT) whose value goes to the order coin: a buy takes BCH from a BCH coin (Minty's 1% taken here, like a spot buy); a take-profit moves tokens out of a token coin, with an operator input paying the miner fee and the order coin's 2,000 sats. The funding tx carries `OP_RETURN "MNTO" <side, category, minOut, minCoinSats, maxFee, refundDelay>`.
+
+**Filling** (`buildFillOrder`): pools `0..k-1`, the order coin at `k`, output `k` pays the wallet; everything the pools return goes to the wallet (take-profits pay Minty's 1% from the proceeds). Whole fills only.
+
+Limits: the wallet's allowlist is not checked on-chain for limit buys (the tokens arrive in the fill, not the funding trade): the signer enforces it. Stop-losses are not offered (an order selling below market would be taken at once).
+
 ## Recovery
 
 - **Keyless `withdraw()`**, from the README's rescue section or `npm run rescue`.
+- **Open orders**: `refund()` needs no key (after `refundDelay` blocks) and pays the owner's address; the order's parameters are in its funding tx (`MNTO`).
 - **Rescue file** (`minty-rescue-1`): parameters, full redeem script and unlocking recipe. Verified before anything is sent.
 - **On-chain parameter backup**: each wallet's creation transaction carries `OP_RETURN "MNTY" <version 0x13> <params>`, so `npm run rescue -- --find <owner address> --operator <operator address>` rebuilds every wallet of an owner from the chain alone.
 

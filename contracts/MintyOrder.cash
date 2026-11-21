@@ -1,0 +1,88 @@
+pragma cashscript ^0.13.0;
+
+// MintyOrder v1: one on-chain limit order of a MintyVault wallet. DRAFT. Not audited.
+//
+// A coin at this address IS the order:
+//   buy  (isBuy = 1): the coin holds BCH. Anyone may take that BCH, but only in
+//        a transaction that pays at least `minOut` tokens of `category` to the
+//        owner's wallet (output i).
+//   sell (isBuy = 0): the coin holds `category` tokens. Anyone may take them,
+//        but only by paying at least `minOut` sats of BCH to the wallet.
+// So the owner's price is enforced on-chain, and anyone (Minty's keeper, any
+// trader) can fill it: typically through DEX pools in the same transaction,
+// once the market reaches the price. Fills are whole (one coin, one output).
+//
+// It is funded by an ordinary MintyVault trade (budgeted by the wallet's
+// state NFT), so it adds no new way for value to leave a wallet: the value
+// that leaves is bounded exactly like a spot trade, and from here it can only
+// go back to the owner (cancel, refund) or be exchanged at the owner's price.
+//
+//   fill()       anyone. Output i: the wallet, the asked asset, at least minOut.
+//   cancel(sig)  trading key. Output i: the same coin back into the wallet.
+//   refund()     anyone, no signature (rescue path): output i, the same coin,
+//                to the owner's own address, once the coin is refundDelay
+//                blocks old (so nobody can grief a fresh order by forcing
+//                refunds; Minty's cancel works at once).
+//
+// Every check is on output i = this.activeInputIndex (strict index pairing),
+// so several order coins can share a transaction without sharing an output.
+contract MintyOrder(
+    // The owner's MintyVault funds contract (where fills and cancels go).
+    bytes walletLockingBytecode,
+    // The owner's own address (where the keyless refund goes).
+    bytes ownerLockingBytecode,
+    // Minty's trading key for this wallet (cancel only).
+    pubkey tradingKey,
+    // The token traded, 32 bytes, internal byte order.
+    bytes32 category,
+    // 1 = buy (coin holds BCH, wants tokens), 0 = sell (coin holds tokens, wants BCH).
+    int isBuy,
+    // Least the wallet must receive: tokens (buy) or sats (sell).
+    int minOut,
+    // Least BCH on the token coin a buy fill pays the wallet (so it can pay its own fees later).
+    int minCoinSats,
+    // Most a cancel or refund may burn as network fee.
+    int maxFee,
+    // Blocks the order coin must be old before the keyless refund (relative timelock, CSV).
+    int refundDelay
+) {
+    function fill() {
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].lockingBytecode == walletLockingBytecode, "fill must pay the owner's wallet");
+        // No hidden NFT on the payment (an empty NFT can sit next to tokens).
+        require(tx.outputs[i].nftCommitment == 0x, "fill must not carry an NFT");
+        if (isBuy == 1) {
+            require(tx.inputs[i].tokenCategory == 0x, "a buy order coin holds only BCH");
+            // Full == on a 32-byte value: fungible tokens only, no capability byte.
+            require(tx.outputs[i].tokenCategory == category, "fill must pay the ordered token");
+            require(tx.outputs[i].tokenAmount >= minOut, "fill pays fewer tokens than the order asks");
+            require(tx.outputs[i].value >= minCoinSats, "token coin needs its BCH");
+        } else {
+            require(tx.inputs[i].tokenCategory == category, "a sell order coin holds the ordered token");
+            require(tx.outputs[i].tokenCategory == 0x, "fill must pay BCH only");
+            require(tx.outputs[i].tokenAmount == 0, "fill must pay BCH only");
+            require(tx.outputs[i].value >= minOut, "fill pays less BCH than the order asks");
+        }
+    }
+
+    function cancel(sig s) {
+        require(checkSig(s, tradingKey), "not the trading key");
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].lockingBytecode == walletLockingBytecode, "cancel returns to the wallet");
+        require(tx.outputs[i].tokenCategory == tx.inputs[i].tokenCategory, "cancel keeps the tokens");
+        require(tx.outputs[i].tokenAmount == tx.inputs[i].tokenAmount, "cancel keeps the tokens");
+        require(tx.outputs[i].nftCommitment == tx.inputs[i].nftCommitment, "cancel keeps the tokens");
+        require(tx.outputs[i].value >= tx.inputs[i].value - maxFee, "cancel fee too high");
+    }
+
+    function refund() {
+        // OP_CHECKSEQUENCEVERIFY: needs tx version 2 and this input's sequence >= refundDelay.
+        require(this.age >= refundDelay, "refund opens refundDelay blocks after the order was placed");
+        int i = this.activeInputIndex;
+        require(tx.outputs[i].lockingBytecode == ownerLockingBytecode, "refund goes to the owner's address");
+        require(tx.outputs[i].tokenCategory == tx.inputs[i].tokenCategory, "refund keeps the tokens");
+        require(tx.outputs[i].tokenAmount == tx.inputs[i].tokenAmount, "refund keeps the tokens");
+        require(tx.outputs[i].nftCommitment == tx.inputs[i].nftCommitment, "refund keeps the tokens");
+        require(tx.outputs[i].value >= tx.inputs[i].value - maxFee, "refund fee too high");
+    }
+}
