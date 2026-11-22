@@ -134,7 +134,7 @@ export interface PlaceOrderArgs {
   amount: bigint;
   tradingSigner: SignatureTemplate;
   locktime: number;
-  /** Platform fee on buys, charged at placement (like a spot buy): bps of the amount, taken out of it. */
+  /** Optional platform fee at placement: bps of the amount, taken out of it. Minty charges at fill instead (FillArgs.platformFee), so a cancelled order costs nothing. */
   platformFee?: { lockingBytecode: Uint8Array; bps: bigint };
   /** Pays the miner fee and the order coin's BCH for a take-profit (required for sells). */
   sponsor?: { utxo: Utxo; signer: SignatureTemplate; address: string };
@@ -261,7 +261,11 @@ export interface FillArgs {
   orderUtxo: Utxo;
   /** Pools and amounts: buy = sats into each pool, sell = tokens into each pool (must add up to the coin's tokens). */
   legs: TradeLegIn[];
-  /** Platform fee on take-profit fills: bps of the BCH proceeds, to this script. */
+  /**
+   * Platform fee, charged when the order fills (so a cancelled order costs
+   * nothing): buy = bps of the BCH routed into the pools (as a spot buy),
+   * sell = bps of the BCH proceeds. To this script.
+   */
   platformFee?: { lockingBytecode: Uint8Array; bps: bigint };
   satsPerByte?: bigint;
   skipScriptCheck?: boolean;
@@ -283,7 +287,7 @@ export interface FilledOrder {
 /**
  * Fills an order through DEX pools in one transaction. Everything the pools
  * return goes to the wallet (price improvement included); only network fees,
- * Guanaco protocol fees and, on take-profits, Minty's fee are taken out.
+ * Guanaco protocol fees and Minty's fee (when given) are taken out.
  */
 export function buildFillOrder(a: FillArgs): FilledOrder {
   const o = a.order, u = a.orderUtxo;
@@ -304,11 +308,11 @@ export function buildFillOrder(a: FillArgs): FilledOrder {
   const oc = orderContract(o, a.provider);
   const k = quotes.length;
   const rate = a.satsPerByte ?? 1n;
-  const platformFee = side === 'sell' && a.platformFee ? ((totalOut - pf) * a.platformFee.bps) / 10_000n : 0n;
+  const platformFee = !a.platformFee ? 0n : side === 'sell' ? ((totalOut - pf) * a.platformFee.bps) / 10_000n : (totalIn * a.platformFee.bps) / 10_000n;
   const fee = platformFee >= DUST_BCH ? platformFee : 0n;
 
   const build = (minerFee: bigint) => {
-    const walletSats = side === 'buy' ? u.satoshis - totalIn - pf - minerFee : u.satoshis + totalOut - pf - fee - minerFee;
+    const walletSats = side === 'buy' ? u.satoshis - totalIn - pf - fee - minerFee : u.satoshis + totalOut - pf - fee - minerFee;
     const tb = new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE });
     for (const x of quotes) tb.addInput(x.pool.utxo, poolTradeUnlocker(x.pool));
     tb.addInput(u, oc.unlock.fill());

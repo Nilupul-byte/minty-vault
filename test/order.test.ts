@@ -97,6 +97,19 @@ describe('fill (anyone, at the order price or better)', () => {
     expect(tx.outputs[1].token!.amount).toBe(f.out); // every token bought goes to the wallet
   });
 
+  it('buy: Minty\'s fee is charged at fill (1% of what goes into the pools), and the contract still accepts it', () => {
+    const o = buyOrder(90n);
+    const u = coin(100_000n), pl = pool();
+    const into = 95_000n;
+    const f = buildFillOrder({ provider, order: o, orderUtxo: u, legs: [{ pool: pl, amount: into }], platformFee: { lockingBytecode: p2pkh(OP.pkh), bps: 100n } });
+    const tx = decode(f.tx.build());
+    expect(run(tx, [{ lockingBytecode: poolLock(pl), utxo: pl.utxo }, orderSrc(o, u)])).toBe(true);
+    expect(f.platformFee).toBe(950n);
+    expect(binToHex(tx.outputs[2].lockingBytecode)).toBe(binToHex(p2pkh(OP.pkh)));
+    expect(tx.outputs[2].valueSatoshis).toBe(950n);
+    expect(tx.outputs[1].valueSatoshis).toBe(100_000n - into - 950n - f.minerFee); // the rest of the BCH goes back to the wallet
+  });
+
   it('buy: the builder refuses while the price is not reached', () => {
     const o = buyOrder(200n); // asks 200 tokens for 0.001 BCH: 500 sats/token, market 1,000
     expect(() => buildFillOrder({ provider, order: o, orderUtxo: coin(100_000n), legs: [{ pool: pool(), amount: 95_000n }] })).toThrow(/price not reached/);

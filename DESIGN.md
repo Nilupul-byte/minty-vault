@@ -116,9 +116,9 @@ A third contract, one coin per order, bound to one wallet by its parameters: `wa
 | `cancel(sig)` | trading key | Output `i`: the same coin back into the wallet, fee ≤ `maxFee`. |
 | `refund()` | anyone, no key | After `refundDelay` blocks (CSV): the same coin to the owner's own address, fee ≤ `maxFee`. |
 
-**Placing** is an ordinary `MintyVault.trade()` (budgeted by the state NFT) whose value goes to the order coin: a buy takes BCH from a BCH coin (Minty's 1% taken here, like a spot buy); a take-profit moves tokens out of a token coin, with an operator input paying the miner fee and the order coin's 2,000 sats. The funding tx carries `OP_RETURN "MNTO" <side, category, minOut, minCoinSats, maxFee, refundDelay>`.
+**Placing** is an ordinary `MintyVault.trade()` (budgeted by the state NFT) whose value goes to the order coin: a buy takes BCH from a BCH coin (no fee here: Minty's 1% is charged at fill, so a cancelled or refunded order costs nothing); a take-profit moves tokens out of a token coin, with an operator input paying the miner fee and the order coin's 2,000 sats. The funding tx carries `OP_RETURN "MNTO" <side, category, minOut, minCoinSats, maxFee, refundDelay>`.
 
-**Filling** (`buildFillOrder`): pools `0..k-1`, the order coin at `k`, output `k` pays the wallet; everything the pools return goes to the wallet (take-profits pay Minty's 1% from the proceeds). Whole fills only.
+**Filling** (`buildFillOrder`): pools `0..k-1`, the order coin at `k`, output `k` pays the wallet; everything the pools return goes to the wallet. Minty's 1% is paid in the fill tx (an extra output after the wallet's): a buy pays 1% of the BCH routed into the pools (as a spot buy), a take-profit 1% of the proceeds. `fill()` only checks output `k`, so the fee needs no contract change; a third-party filler may leave it out. Whole fills only.
 
 Limits: the wallet's allowlist is not checked on-chain for limit buys (the tokens arrive in the fill, not the funding trade): the signer enforces it. Stop-losses are not offered (an order selling below market would be taken at once).
 

@@ -2,6 +2,11 @@
 
 All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version ran on **chipnet** (Bitcoin Cash testnet); txids below are chipnet. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
 
+## Limit buys: Minty's fee charged at fill (library 1.4.1, 2026-11-22, no contract change)
+
+- `buildFillOrder` takes `platformFee` on buy fills too: 1% of the BCH routed into the pools, paid as an extra output of the fill tx (as on take-profits). Minty no longer charges at placement, so a cancelled or refunded limit buy costs nothing. `MintyOrder.cash` is unchanged (its `fill()` checks only the wallet's output), so order addresses stay the same.
+- Test: a buy fill with the fee passes the VM and returns the rest of the BCH to the wallet.
+
 ## MintyOrder v1: on-chain limit orders (2026-11-21, new contract; wallet contracts unchanged)
 
 - New `contracts/MintyOrder.cash`: a limit buy or take-profit is one coin that anyone may fill only by paying the owner's wallet at least the order's price; Minty's key can cancel it back into the wallet; anyone can refund it to the owner's own address after `refundDelay` blocks (CSV, default 144).
