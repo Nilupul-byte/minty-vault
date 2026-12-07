@@ -12,7 +12,7 @@ Please include the contract or file, the spending path or function, what an atta
 
 ## In scope
 
-- `contracts/MintyVault.cash`, `contracts/MintyVaultState.cash` (v1.3) and their compiled artifacts.
+- `contracts/MintyVault.cash`, `contracts/MintyVaultState.cash` (v1.4), `contracts/MintyOrder.cash` and their compiled artifacts.
 - The transaction builders and helpers in `src/` (anything that could make a builder produce a transaction that loses user funds or breaks a guarantee in the README).
 - The rescue tool (`src/rescue.ts`, `scripts/rescue.ts`): anything that could stop an owner from recovering funds.
 

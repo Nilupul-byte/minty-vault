@@ -1,8 +1,8 @@
-# MintyVault v1.3: design
+# MintyVault v1.4: design
 
 This is the reference for the **current** contracts. How they got here is in [`CHANGELOG.md`](CHANGELOG.md) and the full working log in [`docs/history/design-log.md`](docs/history/design-log.md). Known risks are in [`docs/INTERNAL-REVIEW.md`](docs/INTERNAL-REVIEW.md).
 
-**Status:** draft, not audited, chipnet only. cashc 0.13.2 (contracts), cashscript 0.12.1 (runtime), BCH 2026 VM rules.
+**Status:** draft, not audited, chipnet only. cashc 0.14.0 (contracts) and cashscript 0.14.0 (runtime): one CashScript version. BCH 2026 VM rules. v1.4 has the same contract source as v1.3; only the compiler changed (new bytecode, new addresses).
 
 ## Goal
 

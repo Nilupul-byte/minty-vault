@@ -7,9 +7,9 @@
 // BCH-only change coin at k+2 (= tx.inputs.length), then Guanaco protocol-fee
 // outputs. One trade can fill across up to MAX_POOLS pools atomically.
 import {
-  Contract, SignatureTemplate, TransactionBuilder, type Artifact, type NetworkProvider, type Utxo,
+  Contract, SignatureTemplate, TransactionBuilder, type Artifact, type NetworkProvider, type SpendableUtxo, type Utxo,
 } from 'cashscript';
-import { binToHex, cashAddressToLockingBytecode, createVirtualMachineBch2026, decodeTransaction, hexToBin } from '@bitauth/libauth';
+import { binToHex, cashAddressToLockingBytecode, createVirtualMachineBch2026, decodeTransaction, hexToBin, publicKeyToP2pkhLockingBytecode } from '@bitauth/libauth';
 import fundArtifact from '../contracts/MintyVault.json' with { type: 'json' };
 import stateArtifact from '../contracts/MintyVaultState.json' with { type: 'json' };
 import { allowlistProof, categoryInternalBytes } from './allowlist.js';
@@ -20,6 +20,37 @@ export const DUST_BCH = 546n;
 export const DUST_TOKEN = 800n;
 export function minOutputSats(u: Utxo): bigint {
   return u.token ? DUST_TOKEN : DUST_BCH;
+}
+
+/**
+ * An input for TransactionBuilder: cashscript 0.14 needs every input's locking
+ * bytecode. Coins read from a network provider already carry it; coins we hold
+ * in memory (the 0-conf overlay, tests) get it from the script the builder is
+ * about to spend. A coin that carries one keeps it, so the SDK still refuses a
+ * coin of the wrong contract.
+ */
+export function spendable(u: Utxo, lock: Uint8Array | string): SpendableUtxo {
+  return { ...u, lockingBytecode: u.lockingBytecode ?? (typeof lock === 'string' ? lock : binToHex(lock)) };
+}
+/** P2PKH locking bytecode of a signer's key (operator, sponsor coins). */
+export function p2pkhLock(s: SignatureTemplate): Uint8Array {
+  return publicKeyToP2pkhLockingBytecode({ publicKey: s.publicKey });
+}
+
+/**
+ * Miner fee for a transaction whose layout depends on the fee: a trade's BCH
+ * change output exists only when the change is big enough, so a draft sized
+ * with a guessed fee can be smaller than the final tx (then it would pay under
+ * 1 sat/byte and nodes refuse it). Rebuild until the fee covers the tx it is in.
+ */
+export function settleFee(sizeAt: (fee: bigint) => bigint, rate: bigint, guess: bigint): bigint {
+  let fee = sizeAt(guess) * rate + 2n;
+  for (let i = 0; i < 4; i++) {
+    const need = sizeAt(fee) * rate + 2n;
+    if (need <= fee) return fee;
+    fee = need;
+  }
+  return fee;
 }
 
 export const STATE_NFT_SATS = 1_000n;
@@ -209,7 +240,7 @@ export function buildGenesis(args: {
   const change = u.satoshis - STATE_NFT_SATS - fee;
   if (change < 546n) throw new Error('operator coin too small for a vault genesis');
   const tx = new TransactionBuilder({ provider: args.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE })
-    .addInput(u, args.operatorSigner.unlockP2PKH())
+    .addInput(spendable(u, p2pkhLock(args.operatorSigner)), args.operatorSigner.unlockP2PKH())
     .addOutput({ to: args.operatorAddress, amount: change })
     .addOutput({
       to: contracts.state.tokenAddress,
@@ -397,9 +428,9 @@ export function buildTrade(a: TradeArgs): WalletTrade {
     const vaultToken = vaultTokensAfter > 0n ? { category, amount: vaultTokensAfter } : undefined;
     const stateToken = { category: params.stateCategory, amount: 0n, nft: { capability: 'mutable' as const, commitment: encodeState(stateAfter) } };
     const tb = new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE });
-    for (const x of quotes) tb.addInput(x.pool.utxo, poolTradeUnlocker(x.pool));
-    tb.addInput(v, a.contracts.fund.unlock.trade(proof.proof, proof.leafIndex))
-      .addInput(st, a.contracts.state.unlock.trade(a.tradingSigner));
+    for (const x of quotes) tb.addInput(spendable(x.pool.utxo, poolLock(x.pool)), poolTradeUnlocker(x.pool));
+    tb.addInput(spendable(v, a.contracts.fund.lockingBytecode), a.contracts.fund.unlock.trade(proof.proof, proof.leafIndex))
+      .addInput(spendable(st, a.contracts.state.lockingBytecode), a.contracts.state.unlock.trade(a.tradingSigner));
     for (const x of quotes) tb.addOutput({ to: x.lock, amount: x.q.poolOutSats, token: { category, amount: x.q.poolOutTokens } });
     tb.addOutput({ to: a.contracts.fund.tokenAddress, amount: out0, ...(vaultToken ? { token: vaultToken } : {}) })
       .addOutput({ to: a.contracts.state.tokenAddress, amount: st.satoshis, token: stateToken });
@@ -415,8 +446,7 @@ export function buildTrade(a: TradeArgs): WalletTrade {
     return { tb, out0, change, loss, stateAfter, vaultToken, stateToken };
   };
 
-  const size = BigInt(build(5_000n).tb.build().length / 2);
-  const minerFee = size * rate + 2n;
+  const minerFee = settleFee(f => build(f).tb.getTransactionSize(), rate, 5_000n);
   const { tb, out0, change, loss, stateAfter, vaultToken, stateToken } = build(minerFee);
 
   if (loss > params.maxTradeLossSats) throw new Error(`trade would move ${loss} sats out of the vault, over the per-trade cap of ${params.maxTradeLossSats}`);
@@ -459,10 +489,10 @@ export function buildMerge(args: { provider: NetworkProvider; params: WalletPara
   const { provider, params, contracts, a, b } = args;
   if (a.token || b.token) throw new Error('only BCH-only coins merge');
   const mk = (fee: bigint) => new TransactionBuilder({ provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE })
-    .addInput(a, contracts.fund.unlock.merge(args.tradingSigner))
-    .addInput(b, contracts.fund.unlock.merge(args.tradingSigner))
+    .addInput(spendable(a, contracts.fund.lockingBytecode), contracts.fund.unlock.merge(args.tradingSigner))
+    .addInput(spendable(b, contracts.fund.lockingBytecode), contracts.fund.unlock.merge(args.tradingSigner))
     .addOutput({ to: contracts.fund.address, amount: a.satoshis + b.satoshis - fee });
-  const fee = BigInt(mk(2_000n).build().length / 2) * (args.satsPerByte ?? 1n) + 2n;
+  const fee = mk(2_000n).getTransactionSize() * (args.satsPerByte ?? 1n) + 2n;
   if (fee > params.maxWithdrawFee) throw new Error('merge fee over the cap');
   return mk(fee);
 }
@@ -475,14 +505,14 @@ export function buildWithdraw(args: { provider: NetworkProvider; params: WalletP
   const rate = args.satsPerByte ?? 1n;
   const mk = (fees: bigint[]) => {
     const tb = new TransactionBuilder({ provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE });
-    for (const u of utxos) tb.addInput(u, contracts.fund.unlock.withdraw());
+    for (const u of utxos) tb.addInput(spendable(u, contracts.fund.lockingBytecode), contracts.fund.unlock.withdraw());
     utxos.forEach((u, i) => tb.addOutput({ to: params.withdrawLockingBytecode, amount: u.satoshis - fees[i], ...(u.token ? { token: u.token } : {}) }));
     return tb;
   };
   // The covenant only bounds each coin's fee (<= maxWithdrawFee), not how the
   // total is split. So charge the fee to the coins that can afford it (BCH-only
   // coins first) and leave small token coins whole, above dust.
-  const size = BigInt(mk(utxos.map(() => 0n)).build().length / 2);
+  const size = mk(utxos.map(() => 0n)).getTransactionSize();
   let left = size * rate + 2n;
   const cap = utxos.map(u => { const room = u.satoshis - minOutputSats(u); const c = room < params.maxWithdrawFee ? room : params.maxWithdrawFee; return c > 0n ? c : 0n; });
   const fees = utxos.map(() => 0n);
@@ -581,8 +611,8 @@ export function buildWithdrawAmount(args: {
   const mk = (fee: bigint) => {
     const { fromPartial, fromWhole } = split(fee);
     const tb = new TransactionBuilder({ provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE });
-    for (const u of whole) tb.addInput(u, contracts.fund.unlock.withdraw());
-    if (partial) tb.addInput(partial, contracts.fund.unlock.withdrawSome(args.tradingSigner));
+    for (const u of whole) tb.addInput(spendable(u, contracts.fund.lockingBytecode), contracts.fund.unlock.withdraw());
+    if (partial) tb.addInput(spendable(partial, contracts.fund.lockingBytecode), contracts.fund.unlock.withdrawSome(args.tradingSigner));
     let sentSats = 0n;
     whole.forEach((u, i) => {
       tb.addOutput({ to: params.withdrawLockingBytecode, amount: u.satoshis - fromWhole[i], ...(u.token ? { token: u.token } : {}) });
@@ -607,7 +637,7 @@ export function buildWithdrawAmount(args: {
     }
     return { tb, rest, sentSats };
   };
-  const size = BigInt(mk(0n).tb.build().length / 2) + 4n; // signatures vary by a byte or two
+  const size = mk(0n).tb.getTransactionSize() + 4n; // signatures vary by a byte or two
   const fee = size * rate + 2n;
   const { tb, rest, sentSats } = mk(fee);
   return { tx: tb, sentSats, sentTokens: isTok ? want : 0n, fee, ...(rest ? { rest } : {}) };
@@ -617,7 +647,7 @@ export function buildWithdrawAmount(args: {
 
 export function paramsToJson(p: WalletParams) {
   return {
-    contract: 'MintyVault v1.3' as const,
+    contract: 'MintyVault v1.4' as const,
     withdrawLockingBytecode: binToHex(p.withdrawLockingBytecode),
     stateCategory: p.stateCategory,
     tradingKey: binToHex(p.tradingKey),
@@ -634,7 +664,7 @@ export function paramsToJson(p: WalletParams) {
 export type WalletJson = ReturnType<typeof paramsToJson>;
 
 export function paramsFromJson(j: WalletJson): WalletParams {
-  if (j.contract !== 'MintyVault v1.3') throw new Error('not a Minty Smart Wallet record (MintyVault v1.3)');
+  if (j.contract !== 'MintyVault v1.4') throw new Error('not a Minty Smart Wallet record (MintyVault v1.4)');
   return {
     withdrawLockingBytecode: hexToBin(j.withdrawLockingBytecode),
     stateCategory: j.stateCategory,

@@ -4,7 +4,8 @@ import { describe, it, expect } from 'vitest';
 import { MockNetworkProvider, SignatureTemplate, TransactionBuilder, type Utxo } from 'cashscript';
 import { binToHex, createVirtualMachineBch2026, decodeTransaction, encodeCashAddress, hash160, hexToBin, secp256k1, type Transaction } from '@bitauth/libauth';
 import { allowlistRoot, DEFAULT_MAX_WITHDRAW_FEE } from '../src/allowlist.js';
-import { buildGenesis, buildWithdrawAmount, DUST_TOKEN, TOKEN_COIN_SATS, type WalletBase } from '../src/wallet.js';
+import { buildGenesis, buildWithdrawAmount, spendable, DUST_TOKEN, TOKEN_COIN_SATS, type WalletBase } from '../src/wallet.js';
+import { unchecked } from './unchecked.js';
 
 const vm = createVirtualMachineBch2026();
 const key = (seed: number) => {
@@ -135,9 +136,9 @@ describe('withdrawSome: the covenant refuses every diversion', () => {
   it('a NFT coin cannot be split', () => {
     const nft = coin(2_000n, { category: TOKEN, amount: 0n, nft: { capability: 'mutable', commitment: 'ab' } });
     const tb = new TransactionBuilder({ provider, allowImplicitFungibleTokenBurn: true })
-      .addInput(nft, W.contracts.fund.unlock.withdrawSome(MINTY.signer))
+      .addInput(spendable(nft, W.contracts.fund.lockingBytecode), W.contracts.fund.unlock.withdrawSome(MINTY.signer))
       .addOutput({ to: USER_LOCK, amount: 800n, token: { category: TOKEN, amount: 0n, nft: { capability: 'mutable', commitment: 'ab' } } })
       .addOutput({ to: W.contracts.fund.tokenAddress, amount: 800n });
-    expect(run(tb.build(), [nft])).toMatch(/input index 0/);
+    expect(run(unchecked(tb), [nft])).toMatch(/input index 0/);
   });
 });

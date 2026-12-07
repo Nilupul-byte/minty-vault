@@ -17,6 +17,7 @@ import { binToHex, hash160, hexToBin, sha256 } from '@bitauth/libauth';
 import {
   GUANACO_TAG_PREFIX, guanacoRedeemScript, poolLock as lockOfPool, poolLockingBytecode, poolTradeUnlocker, quoteBuy, quoteSell, spotPrice, summonOpReturn,
 } from '../src/pools.js';
+import { spendable } from '../src/wallet.js';
 
 const keys = JSON.parse(readFileSync('.chipnet/keys.json', 'utf-8'));
 const STATE = '.chipnet/state.json';
@@ -76,7 +77,7 @@ async function swap(side: 'pump' | 'dump', amount: bigint) {
   const p = await poolUtxo();
   if (!p) throw new Error('no pool');
   let fee = 1_500n;
-  const tb = new TransactionBuilder({ provider }).addInput(p, poolTradeUnlocker(ownerPkh));
+  const tb = new TransactionBuilder({ provider }).addInput(spendable(p, poolLockingBytecode(ownerPkh)), poolTradeUnlocker(ownerPkh));
   const coins = await provider.getUtxos(keys.user.address);
   if (side === 'pump') {
     const q = quoteBuy(p.satoshis, p.token!.amount, amount);

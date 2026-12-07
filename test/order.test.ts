@@ -6,9 +6,10 @@ import { describe, it, expect } from 'vitest';
 import { MockNetworkProvider, SignatureTemplate, TransactionBuilder, type Utxo } from 'cashscript';
 import { binToHex, cashAddressToLockingBytecode, createVirtualMachineBch2026, decodeTransaction, encodeCashAddress, hash160, hexToBin, secp256k1, type Transaction } from '@bitauth/libauth';
 import { allowlistRoot, DEFAULT_MAX_WITHDRAW_FEE } from '../src/allowlist.js';
-import { buildGenesis, decodeState, encodeState, STATE_NFT_SATS, TOKEN_COIN_SATS, type WalletBase } from '../src/wallet.js';
+import { buildGenesis, decodeState, spendable, encodeState, STATE_NFT_SATS, TOKEN_COIN_SATS, type WalletBase } from '../src/wallet.js';
 import { buildCancelOrder, buildFillOrder, buildPlaceOrder, buildRefundOrder, decodeOrderBackup, encodeOrderBackup, orderContract, orderFor, ORDER_TOKEN_COIN_SATS, type Order } from '../src/order.js';
 import { poolLock, quotePool, type Pool } from '../src/pools.js';
+import { unchecked } from './unchecked.js';
 
 const vm = createVirtualMachineBch2026();
 const key = (seed: number) => {
@@ -148,11 +149,10 @@ describe('fill (anyone, at the order price or better)', () => {
     const o = sellOrder(1_000n), oc = orderContract(o, provider);
     const a = coin(ORDER_TOKEN_COIN_SATS, { category: TOKEN, amount: 4_000n }), b = coin(ORDER_TOKEN_COIN_SATS, { category: TOKEN, amount: 4_000n });
     // Output 0 pays the wallet for coin a (valid). Coin b's output 1 takes all tokens to the thief.
-    const build = (out1: Uint8Array) => decode(new TransactionBuilder({ provider })
-      .addInput(a, oc.unlock.fill()).addInput(b, oc.unlock.fill())
+    const build = (out1: Uint8Array) => decode(unchecked(new TransactionBuilder({ provider })
+      .addInput(spendable(a, oc.lockingBytecode), oc.unlock.fill()).addInput(spendable(b, oc.lockingBytecode), oc.unlock.fill())
       .addOutput({ to: W.contracts.fundLockingBytecode, amount: 1_000n })
-      .addOutput({ to: out1, amount: 2_500n, token: { category: TOKEN, amount: 8_000n } })
-      .build());
+      .addOutput({ to: out1, amount: 2_500n, token: { category: TOKEN, amount: 8_000n } })));
     // Input 0 is satisfied by output 0; input 1 must be satisfied by ITS output (1), which pays the thief.
     expect(run(build(THIEF_LOCK), [orderSrc(o, a), orderSrc(o, b)])).toMatch(/input index 1/);
   });

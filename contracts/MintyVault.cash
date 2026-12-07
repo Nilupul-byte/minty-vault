@@ -1,6 +1,10 @@
-pragma cashscript ^0.13.0;
+pragma cashscript ^0.14.0;
 
-// MintyVault v1.3 (funds). DRAFT. Not audited. Not for mainnet funds.
+// MintyVault v1.4 (funds). DRAFT. Not audited. Not for mainnet funds.
+//
+// v1.4: same source as v1.3, compiled with cashc 0.14.0 (one CashScript
+// version for compiler and SDK). The compiler's optimizer changes the
+// bytecode, so wallets get new addresses.
 //
 // v1.3: withdrawSome(): withdraw PART of a coin (an amount of BCH or of a
 // token), the rest stays in the wallet. Needs the trading key (like merge) so

@@ -8,7 +8,7 @@
 > [!WARNING]
 > **Draft. Not audited. Chipnet (testnet) only.** Do not use these contracts with mainnet funds. An [internal review](docs/INTERNAL-REVIEW.md) has been done; an external audit has not. Reports are welcome: see [SECURITY.md](SECURITY.md).
 
-**Current version: v1.3** (`contracts/MintyVault.cash`, `contracts/MintyVaultState.cash`), compiled with **cashc 0.13.2**, runtime **cashscript 0.12.1**, BCH 2026 VM rules.
+**Current version: v1.4** (`contracts/MintyVault.cash`, `contracts/MintyVaultState.cash`, `contracts/MintyOrder.cash`), compiled and run with **CashScript 0.14.0** (cashc and the SDK on the same version), BCH 2026 VM rules.
 
 ---
 
@@ -67,7 +67,7 @@ Requires Node.js 20+.
 
 ```sh
 npm ci
-npm test            # 95 tests, every transaction verified in the BCH 2026 VM
+npm test            # 117 tests, every transaction verified in the BCH 2026 VM
 npm run typecheck
 npm run verify      # recompile the contracts and check they match the committed artifacts
 ```
@@ -77,8 +77,9 @@ npm run verify      # recompile the contracts and check they match the committed
 `npm run verify` recompiles every `.cash` file with the pinned compiler and checks bytecode, ABI, compiler options and embedded source against `contracts/*.json`, byte for byte. It prints a SHA-256 fingerprint of each contract's bytecode:
 
 ```
-OK   MintyVault       bytecode sha256 578475f0adcc9f8e6cb28ed7814f7cd269db222854cc663a5b6808da39881ca7
-OK   MintyVaultState  bytecode sha256 e18ad90546ee28ad8676c5b15834719c238976d0137a0dabdaedacd25a5cc807
+OK   MintyOrder       bytecode sha256 abd557beda1a9326a97aa50b3d59f922b52150f576cbdbbff5cb361974c58102
+OK   MintyVault       bytecode sha256 07c5dc3ea10e9f18a8d736539fa6a74315444ecba8b92180318ede5192b1c7dd
+OK   MintyVaultState  bytecode sha256 4dcd5ae3e7dc4fa9665dcafe7a6d248a43f60c3b867eb842f27e27974135b00b
 ```
 
 A wallet's address is a P2SH32 hash of this bytecode plus its parameters. A rescue file includes the full redeem script; `verifyRescueFile` (and the rescue tool, before it sends anything) rebuilds it from the parameters and checks it matches the wallet's address.

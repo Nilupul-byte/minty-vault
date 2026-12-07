@@ -21,7 +21,7 @@ import orderArtifact from '../contracts/MintyOrder.json' with { type: 'json' };
 import { categoryInternalBytes } from './allowlist.js';
 import { poolLock, poolModel, poolTradeUnlocker, quotePool, type Pool } from './pools.js';
 import {
-  DUST_BCH, DUST_TOKEN, MAX_FEE_SATS_PER_BYTE, MAX_POOLS, TOKEN_COIN_SATS, decodeState, encodeState, nextState, orderLegs, scriptCheck,
+  DUST_BCH, DUST_TOKEN, MAX_FEE_SATS_PER_BYTE, MAX_POOLS, TOKEN_COIN_SATS, decodeState, encodeState, nextState, orderLegs, p2pkhLock, scriptCheck, spendable,
   type BudgetState, type TradeLegIn, type WalletContracts, type WalletParams,
 } from './wallet.js';
 
@@ -181,8 +181,8 @@ export function buildPlaceOrder(a: PlaceOrderArgs): PlacedOrder {
       const loss = v.satoshis - out0;
       const stateAfter = nextState(prev, now, loss, params);
       const tb = new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE })
-        .addInput(v, a.contracts.fund.unlock.trade(new Uint8Array(), 0n))
-        .addInput(st, a.contracts.state.unlock.trade(a.tradingSigner))
+        .addInput(spendable(v, a.contracts.fund.lockingBytecode), a.contracts.fund.unlock.trade(new Uint8Array(), 0n))
+        .addInput(spendable(st, a.contracts.state.lockingBytecode), a.contracts.state.unlock.trade(a.tradingSigner))
         .addOutput({ to: a.contracts.fund.address, amount: out0 })
         .addOutput({ to: a.contracts.state.tokenAddress, amount: st.satoshis, token: stateTokenFor(stateAfter) })
         // Output 2 = tx.inputs.length: the order (not the wallet), so it is never counted as returned change.
@@ -191,7 +191,7 @@ export function buildPlaceOrder(a: PlaceOrderArgs): PlacedOrder {
       tb.addOutput({ to: backup, amount: 0n }).setLocktime(a.locktime);
       return { tb, out0, loss, stateAfter };
     };
-    const minerFee = BigInt(build(5_000n).tb.build().length / 2) * rate + 2n;
+    const minerFee = build(5_000n).tb.getTransactionSize() * rate + 2n;
     const { tb, out0, loss, stateAfter } = build(minerFee);
     if (out0 < DUST_BCH) throw new Error('not enough BCH in this wallet coin for the order and its fee');
     if (loss > params.maxTradeLossSats) throw new Error(`order would move ${loss} sats out, over the per-trade cap of ${params.maxTradeLossSats}`);
@@ -216,9 +216,9 @@ export function buildPlaceOrder(a: PlaceOrderArgs): PlacedOrder {
   const build = (minerFee: bigint) => {
     const stateAfter = nextState(prev, now, 0n, params);
     const tb = new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE })
-      .addInput(v, a.contracts.fund.unlock.trade(new Uint8Array(), 0n))
-      .addInput(st, a.contracts.state.unlock.trade(a.tradingSigner))
-      .addInput(sp.utxo, sp.signer.unlockP2PKH())
+      .addInput(spendable(v, a.contracts.fund.lockingBytecode), a.contracts.fund.unlock.trade(new Uint8Array(), 0n))
+      .addInput(spendable(st, a.contracts.state.lockingBytecode), a.contracts.state.unlock.trade(a.tradingSigner))
+      .addInput(spendable(sp.utxo, p2pkhLock(sp.signer)), sp.signer.unlockP2PKH())
       // The wallet coin keeps all its BCH: nothing is lost (loss 0, one trade counted).
       .addOutput({ to: a.contracts.fund.tokenAddress, amount: v.satoshis, ...(left > 0n ? { token: { category: a.terms.category, amount: left } } : {}) })
       .addOutput({ to: a.contracts.state.tokenAddress, amount: st.satoshis, token: stateTokenFor(stateAfter) })
@@ -229,7 +229,7 @@ export function buildPlaceOrder(a: PlaceOrderArgs): PlacedOrder {
       .setLocktime(a.locktime);
     return { tb, stateAfter };
   };
-  const minerFee = BigInt(build(5_000n).tb.build().length / 2) * rate + 2n;
+  const minerFee = build(5_000n).tb.getTransactionSize() * rate + 2n;
   const { tb, stateAfter } = build(minerFee);
   const spChange = sp.utxo.satoshis - ORDER_TOKEN_COIN_SATS - minerFee;
   if (spChange < DUST_BCH) throw new Error('operator coin too small to sponsor the order');
@@ -314,8 +314,8 @@ export function buildFillOrder(a: FillArgs): FilledOrder {
   const build = (minerFee: bigint) => {
     const walletSats = side === 'buy' ? u.satoshis - totalIn - pf - fee - minerFee : u.satoshis + totalOut - pf - fee - minerFee;
     const tb = new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE });
-    for (const x of quotes) tb.addInput(x.pool.utxo, poolTradeUnlocker(x.pool));
-    tb.addInput(u, oc.unlock.fill());
+    for (const x of quotes) tb.addInput(spendable(x.pool.utxo, poolLock(x.pool)), poolTradeUnlocker(x.pool));
+    tb.addInput(spendable(u, oc.lockingBytecode), oc.unlock.fill());
     for (const x of quotes) tb.addOutput({ to: x.lock, amount: x.q.poolOutSats, token: { category: o.category, amount: x.q.poolOutTokens } });
     if (side === 'buy') tb.addOutput({ to: o.walletLockingBytecode, amount: walletSats, token: { category: o.category, amount: totalOut } });
     else tb.addOutput({ to: o.walletLockingBytecode, amount: walletSats });
@@ -324,7 +324,7 @@ export function buildFillOrder(a: FillArgs): FilledOrder {
     for (const x of [...feePools].reverse()) tb.addOutput({ to: x.model.protocol!.lockingBytecode, amount: x.q.protocolFee });
     return { tb, walletSats };
   };
-  const minerFee = BigInt(build(1_000n).tb.build().length / 2) * rate + 2n;
+  const minerFee = build(1_000n).tb.getTransactionSize() * rate + 2n;
   const { tb, walletSats } = build(minerFee);
   if (side === 'buy') {
     if (totalOut < o.minOut) throw new Error(`price not reached: ${totalOut} tokens < ${o.minOut}`);
@@ -357,9 +357,9 @@ function closeOrder(a: { provider: NetworkProvider; order: Order; orderUtxo: Utx
   const unlock = how === 'cancel' ? oc.unlock.cancel(a.tradingSigner!) : oc.unlock.refund();
   // refund: BIP68 relative lock in blocks = the input's sequence (type flag clear, disable flag clear).
   const mk = (fee: bigint) => new TransactionBuilder({ provider: a.provider, maximumFeeSatsPerByte: MAX_FEE_SATS_PER_BYTE })
-    .addInput(u, unlock, how === 'refund' ? { sequence: Number(o.refundDelay) } : undefined)
+    .addInput(spendable(u, oc.lockingBytecode), unlock, how === 'refund' ? { sequence: Number(o.refundDelay) } : undefined)
     .addOutput({ to, amount: u.satoshis - fee, ...(u.token ? { token: u.token } : {}) });
-  const fee = BigInt(mk(500n).build().length / 2) * (a.satsPerByte ?? 1n) + 2n;
+  const fee = mk(500n).getTransactionSize() * (a.satsPerByte ?? 1n) + 2n;
   if (fee > o.maxFee) throw new Error('fee over the order\'s cap');
   if (u.satoshis - fee < (u.token ? DUST_TOKEN : DUST_BCH)) throw new Error('order coin too small to move');
   const tb = mk(fee);

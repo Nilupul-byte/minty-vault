@@ -121,7 +121,6 @@ export function poolTradeUnlocker(pool: Pool | Uint8Array): Unlocker {
   const p: Pool = pool instanceof Uint8Array ? { ownerPkh: pool, utxo: undefined as unknown as Utxo } : pool;
   const redeem = poolRedeem(p);
   return {
-    generateLockingBytecode: () => P2SH32(redeem),
     generateUnlockingBytecode: () => encodeDataPush(redeem),
   };
 }

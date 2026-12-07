@@ -135,3 +135,14 @@ New contract `contracts/MintyOrder.cash` + builders `src/order.ts`. **The wallet
 | O7 | Info | app | Defense in depth: the signer refuses an order whose price is under half of the current market (a giveaway a compromised bot might place). | Implemented, tested. |
 
 **Price improvement:** a fill passes every token (buy) or every sat (sell, minus Minty's 1% and the network fee) to the wallet; the contract only guarantees the floor.
+
+## Addendum: v1.4, CashScript 0.14.0 (2026-12-07)
+
+**What changed.** Only the compiler: the contract source is the same as v1.3 (pragma `^0.14.0` and header comments aside), compiled with cashc 0.14.0 instead of 0.13.2, with the same flags (`enforceFunctionParameterTypes`, `enforceLocktimeGuard`). cashc 0.14 adds bytecode optimizations (stack shuffles, reassignments, scope cleanup, order-independent operations), so `MintyVault` and `MintyVaultState` compile to new bytecode (`07c5dc3e…`, `4dcd5ae3…`); `MintyOrder` is byte-identical (`abd557be…`). The runtime SDK moved from cashscript 0.12.1 to 0.14.0, so compiler and SDK are on one version.
+
+**How it was checked.** The whole suite (117 tests) runs against the new bytecode in the BCH 2026 VM: every honest path, every attack test from the v1.1 to v1.3 reviews and the order addendum, and the fast-check properties (P1-P5). `npm run verify` rebuilds the artifacts byte for byte. Not done: an opcode-by-opcode review of the optimized bytecode against the v1.3 bytecode; we rely on the compiler plus the VM test suite. The 0.14 release notes list no change to the semantics this contract uses (`tx.time`, `this.age`, `toPaddedBytes`, `split`, token introspection).
+
+| # | Severity | Layer | Finding | Status |
+|---|---|---|---|---|
+| C1 | Low | builder | A trade measured its miner fee on a draft with a 5,000-sat fee; when that made a sell's BCH change fall under the 3,000-sat threshold, the draft had no change output, so the final transaction (with it) paid under 1 sat/byte and nodes would refuse it. No funds at risk (a refused trade changes nothing). Surfaced by cashscript 0.14's minimum-fee check. | **Fixed**: `settleFee` rebuilds until the fee covers the final transaction. Regression test + fuzz P1. |
+

@@ -1,4 +1,4 @@
-pragma cashscript ^0.13.0;
+pragma cashscript ^0.14.0;
 
 // MintyOrder v1: one on-chain limit order of a MintyVault wallet. DRAFT. Not audited.
 //

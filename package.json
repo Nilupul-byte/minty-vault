@@ -1,6 +1,6 @@
 {
   "name": "minty-vault",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "description": "MintyVault: non-custodial covenant Smart Wallets for chat trading on Bitcoin Cash (CashScript). Draft, not audited, chipnet only.",
   "license": "MIT",
@@ -21,8 +21,8 @@
   },
   "devDependencies": {
     "@bitauth/libauth": "3.1.0-next.8",
-    "cashc": "0.13.2",
-    "cashscript": "0.12.1",
+    "cashc": "0.14.0",
+    "cashscript": "0.14.0",
     "fast-check": "3.23.2",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",

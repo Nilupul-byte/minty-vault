@@ -1,6 +1,6 @@
-pragma cashscript ^0.13.0;
+pragma cashscript ^0.14.0;
 
-// MintyVault v1.3 (state, unchanged since v1.2): holds one wallet's unique state NFT and enforces
+// MintyVault v1.4 (state; source unchanged since v1.2, compiled with cashc 0.14.0): holds one wallet's unique state NFT and enforces
 // the trading budget. DRAFT. Not audited. Not for mainnet funds.
 //
 // v1.2: the wallet coin sits right before this input (index w = this - 1),

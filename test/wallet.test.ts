@@ -13,7 +13,9 @@ import { poolLockingBytecode, poolTradeUnlocker, type Pool } from '../src/pools.
 import {
   buildGenesis, buildMerge, buildTrade, buildWithdraw, decodeParamsBackup, encodeState, decodeState, INITIAL_STATE, paramsFromJson, paramsToJson,
   STATE_NFT_SATS, TOKEN_COIN_SATS, type WalletBase, type WalletContracts, type WalletParams,
+  settleFee, spendable,
 } from '../src/wallet.js';
+import { unchecked } from './unchecked.js';
 
 const vm = createVirtualMachineBch2026();
 const key = (seed: number) => {
@@ -26,7 +28,7 @@ const TOKEN = 'a1'.repeat(32);
 const OTHER = 'b2'.repeat(32);
 const ALLOWLIST = [TOKEN, OTHER];
 const T0 = 1_800_000_000;
-const OP_ADDR = (encodeCashAddress({ prefix: 'bitcoincash', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
+const OP_ADDR = (encodeCashAddress({ prefix: 'bchtest', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
 const THIEF_LOCK = hexToBin(`76a914${binToHex(THIEF.pkh)}88ac`);
 
 const BASE: WalletBase = {
@@ -189,15 +191,15 @@ describe('merge (trading key)', () => {
 
     const tokenCoin = coin(10_000n, { category: TOKEN, amount: 5n });
     const t2 = new TransactionBuilder({ provider: w.provider })
-      .addInput(a, w.c.fund.unlock.merge(MINTY.signer)).addInput(tokenCoin, w.c.fund.unlock.merge(MINTY.signer))
+      .addInput(spendable(a, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer)).addInput(spendable(tokenCoin, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer))
       .addOutput({ to: w.c.fund.tokenAddress, amount: 409_000n, token: { category: TOKEN, amount: 5n } });
-    expect(verify(t2.build(), mergeSources(w, a, tokenCoin))).not.toBe(true);
+    expect(verify(unchecked(t2), mergeSources(w, a, tokenCoin))).not.toBe(true);
 
     const c3 = coin(100_000n);
     const t3 = new TransactionBuilder({ provider: w.provider })
-      .addInput(a, w.c.fund.unlock.merge(MINTY.signer)).addInput(b, w.c.fund.unlock.merge(MINTY.signer)).addInput(c3, w.c.fund.unlock.merge(MINTY.signer))
+      .addInput(spendable(a, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer)).addInput(spendable(b, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer)).addInput(spendable(c3, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer))
       .addOutput({ to: w.c.fund.address, amount: 749_000n });
-    expect(verify(t3.build(), [...mergeSources(w, a, b), src(w.c.fundLockingBytecode, c3)])).not.toBe(true);
+    expect(verify(unchecked(t3), [...mergeSources(w, a, b), src(w.c.fundLockingBytecode, c3)])).not.toBe(true);
   });
 
   it('refuses a merge signed by anyone but the trading key (audit fix: no anonymous fee-burn griefing)', () => {
@@ -211,7 +213,7 @@ describe('merge (trading key)', () => {
     const w = world();
     const a = coin(400_000n), b = coin(250_000n);
     const tb = new TransactionBuilder({ provider: w.provider })
-      .addInput(a, w.c.fund.unlock.merge(MINTY.signer)).addInput(b, w.c.fund.unlock.merge(MINTY.signer))
+      .addInput(spendable(a, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer)).addInput(spendable(b, w.c.fund.lockingBytecode), w.c.fund.unlock.merge(MINTY.signer))
       .addOutput({ to: w.c.fund.address, amount: 600_000n });
     expect(verify(tb.build(), mergeSources(w, a, b))).not.toBe(true);
   });
@@ -251,9 +253,9 @@ describe('audit fixes', () => {
     const st5: Utxo = { ...w.state, token: { ...w.state.token!, amount: 5n } };
     const run = (outAmount: bigint) => {
       const tb = new TransactionBuilder({ provider: w.provider, allowImplicitFungibleTokenBurn: true })
-        .addInput(w.pools[TOKEN].utxo, poolTradeUnlocker(OWNER.pkh))
-        .addInput(v, w.c.fund.unlock.trade(new Uint8Array(allowlistProofBytes()), allowlistLeaf()))
-        .addInput(st5, w.c.state.unlock.trade(MINTY.signer))
+        .addInput(spendable(w.pools[TOKEN].utxo, poolLockingBytecode(OWNER.pkh)), poolTradeUnlocker(OWNER.pkh))
+        .addInput(spendable(v, w.c.fund.lockingBytecode), w.c.fund.unlock.trade(new Uint8Array(allowlistProofBytes()), allowlistLeaf()))
+        .addInput(spendable(st5, w.c.state.lockingBytecode), w.c.state.unlock.trade(MINTY.signer))
         .addOutput({ to: tx.outputs[0].lockingBytecode, amount: tx.outputs[0].valueSatoshis, token: { category: TOKEN, amount: tx.outputs[0].token!.amount } })
         .addOutput({ to: w.c.fund.tokenAddress, amount: tx.outputs[1].valueSatoshis, token: { category: TOKEN, amount: tx.outputs[1].token!.amount } })
         .addOutput({ to: w.c.state.tokenAddress, amount: st5.satoshis, token: { ...honest.nextStateOutput.token!, amount: outAmount } })
@@ -351,15 +353,27 @@ describe('genesis and budget (ported from the v1 suite)', () => {
     const tx = decodeTransaction(hexToBin(t.tx.build()));
     if (typeof tx === 'string') throw new Error(tx);
     const tb = new TransactionBuilder({ provider: w.provider })
-      .addInput(w.pools[TOKEN].utxo, poolTradeUnlocker(OWNER.pkh))
-      .addInput(v, w.c.fund.unlock.trade(allowlistProofBytes(), allowlistLeaf()))
-      .addInput(w.state, w.c.state.unlock.trade(MINTY.signer))
-      .addInput(extra, w.c.fund.unlock.trade(new Uint8Array(), 0n));
+      .addInput(spendable(w.pools[TOKEN].utxo, poolLockingBytecode(OWNER.pkh)), poolTradeUnlocker(OWNER.pkh))
+      .addInput(spendable(v, w.c.fund.lockingBytecode), w.c.fund.unlock.trade(allowlistProofBytes(), allowlistLeaf()))
+      .addInput(spendable(w.state, w.c.state.lockingBytecode), w.c.state.unlock.trade(MINTY.signer))
+      .addInput(spendable(extra, w.c.fund.lockingBytecode), w.c.fund.unlock.trade(new Uint8Array(), 0n));
     tx.outputs.forEach(o => tb.addOutput({ to: o.lockingBytecode, amount: o.valueSatoshis, ...(o.token ? { token: { category: binToHex(o.token.category), amount: o.token.amount, ...(o.token.nft ? { nft: { capability: o.token.nft.capability, commitment: binToHex(o.token.nft.commitment) } } : {}) } } : {}) }));
     tb.addOutput({ to: THIEF_LOCK, amount: extra.satoshis - 1_000n });
     tb.setLocktime(T0);
     // Refused either by the extra coin (no state NFT after it) or, first, by the trading coin:
     // the extra input moves the change slot (tx.inputs.length), so the change no longer counts.
     expect(verify(tb.build(), [...tradeSources(w, v, w.pools[TOKEN]), src(w.c.fundLockingBytecode, extra)])).toMatch(/input index (1|3)/);
+  });
+});
+
+describe('miner fee sizing', () => {
+  it('a fee that adds an output still covers the bigger tx (found by fuzz P1 under cashscript 0.14)', () => {
+    // A trade's change output exists only when the change is big enough: with
+    // the 5,000-sat draft fee it is absent (1,000 bytes), with the real fee it
+    // appears (1,044 bytes). One draft would pay ~0.96 sat/byte.
+    const sizeAt = (fee: bigint) => (fee < 3_000n ? 1_044n : 1_000n);
+    const fee = settleFee(sizeAt, 1n, 5_000n);
+    expect(fee).toBeGreaterThanOrEqual(sizeAt(fee));
+    expect(fee).toBe(1_046n);
   });
 });

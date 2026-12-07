@@ -42,7 +42,7 @@ const BASE: WalletBase = {
 function world() {
   const provider = new MockNetworkProvider({ vmTarget: 'BCH_2026_05' });
   const op: Utxo = { txid: fakeTxid(), vout: 0, satoshis: 100_000n };
-  const opAddr = (encodeCashAddress({ prefix: 'bitcoincash', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
+  const opAddr = (encodeCashAddress({ prefix: 'bchtest', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
   const g = buildGenesis({ provider, base: BASE, operatorUtxo: op, operatorSigner: OP.signer, operatorAddress: opAddr });
   const state: Utxo = { txid: txidOf(g.tx.build()), vout: 1, satoshis: STATE_NFT_SATS, token: { category: op.txid, amount: 0n, nft: { capability: 'mutable', commitment: INITIAL_STATE } } };
   return { provider, params: g.params, c: g.contracts, state };

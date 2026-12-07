@@ -207,3 +207,7 @@ Question: is the 3-pool cap leaving money on the table? Ran our router read-only
 
 Most of the gain is reached by 5 legs; 10 still adds on the most fragmented tokens. Contracts have no pool limit (pools are inputs 0..w-1), so this is library-only: `MAX_POOLS_PER_TRADE = 10`. Measured tx sizes (buy): Cauldron 1/2/5/10 legs = 1,942/2,139/2,734/3,719 B; Guanaco 2,020/2,295/3,124/4,499 B, i.e. ~200-280 B per extra leg, so the router's 300-sat `legCost` is conservative and a 10-leg trade stays far under the 100 kB standard limit. Found on the way: the router could pick two oldest-Guanaco pools, which the builder refuses; fixed.
 
+## v1.4 (2026-12-07): CashScript 0.14.0
+
+A reviewer asked why the contracts were compiled with cashc 0.13.2 while the runtime used cashscript 0.12.1: two versions to reason about in a review. Moved both to 0.14.0, the latest. cashc 0.13.3 would have kept the old bytecode (tested), 0.14.0 does not (its optimizer changes MintyVault and MintyVaultState; `disableInlining` doesn't restore it). With one mainnet wallet live, moving now was the cheap moment. SDK 0.14 needed: input locking bytecode on every input, the unlocker's `generateLockingBytecode` removed, fee drafts via `getTransactionSize()`. Its stricter fee check exposed a real builder bug (trade fee sized on a draft without the change output), fixed with `settleFee`.
+

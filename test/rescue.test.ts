@@ -14,7 +14,7 @@ const key = (seed: number) => {
   return { pub, signer: new SignatureTemplate(priv), pkh: hash160(pub) };
 };
 const USER = key(0x11), MINTY = key(0x22), OP = key(0x55);
-const addr = (pkh: Uint8Array) => (encodeCashAddress({ prefix: 'bitcoincash', type: 'p2pkh', payload: pkh }) as { address: string }).address;
+const addr = (pkh: Uint8Array, prefix: 'bitcoincash' | 'bchtest' = 'bitcoincash') => (encodeCashAddress({ prefix, type: 'p2pkh', payload: pkh }) as { address: string }).address;
 const BASE: WalletBase = {
   withdrawLockingBytecode: hexToBin(`76a914${binToHex(USER.pkh)}88ac`), tradingKey: MINTY.pub,
   allowlistRoot: allowlistRoot(['a1'.repeat(32)]), allowAnyToken: true, maxTradeLossSats: 5_000_000n, maxSellBps: 10_000n,
@@ -22,7 +22,7 @@ const BASE: WalletBase = {
 };
 const provider = new MockNetworkProvider({ vmTarget: 'BCH_2026_05' });
 const op: Utxo = { txid: '7f'.repeat(32), vout: 0, satoshis: 100_000n };
-const g = buildGenesis({ provider, base: BASE, operatorUtxo: op, operatorSigner: OP.signer, operatorAddress: addr(OP.pkh) });
+const g = buildGenesis({ provider, base: BASE, operatorUtxo: op, operatorSigner: OP.signer, operatorAddress: addr(OP.pkh, 'bchtest') }); // the mock provider is chipnet
 const record = paramsToJson(g.params);
 const file = buildRescueFile(record, provider, { network: 'mainnet', label: 'W1', withdrawAddress: addr(USER.pkh), operatorAddress: addr(OP.pkh) });
 

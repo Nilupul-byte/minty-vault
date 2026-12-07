@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { ElectrumNetworkProvider, SignatureTemplate, TransactionBuilder, type Utxo } from 'cashscript';
 import { binToHex, cashAddressToLockingBytecode, hash160, hexToBin, sha256 } from '@bitauth/libauth';
 import { allowlistRoot, DEFAULT_MAX_WITHDRAW_FEE } from '../src/allowlist.js';
-import { buildGenesis, buildWithdraw, encodeState, INITIAL_STATE, type WalletBase } from '../src/wallet.js';
+import { buildGenesis, buildWithdraw, encodeState, INITIAL_STATE, p2pkhLock, spendable, type WalletBase } from '../src/wallet.js';
 import { buildCancelOrder, buildFillOrder, buildPlaceOrder, buildRefundOrder, orderContract, type Order } from '../src/order.js';
 import { poolLockingBytecode, quotePool, spotPrice, type Pool } from '../src/pools.js';
 
@@ -66,7 +66,7 @@ const userLock = lockOf(keys.user.address);
 const userCash = (await coinsAt(userLock)).filter(c => !c.token).sort((a, b) => Number(b.satoshis - a.satoshis));
 if (!userCash[0] || userCash[0].satoshis < 100_000n) throw new Error('user key needs tBCH');
 // Genesis needs an operator coin at vout 0: self-send first.
-const prepTxid = await send('seed coin', new TransactionBuilder({ provider }).addInput(userCash[0], user.unlockP2PKH()).addOutput({ to: keys.user.address, amount: userCash[0].satoshis - 500n }));
+const prepTxid = await send('seed coin', new TransactionBuilder({ provider }).addInput(spendable(userCash[0], p2pkhLock(user)), user.unlockP2PKH()).addOutput({ to: keys.user.address, amount: userCash[0].satoshis - 500n }));
 const seed: Utxo = { txid: prepTxid, vout: 0, satoshis: userCash[0].satoshis - 500n };
 const base: WalletBase = {
   withdrawLockingBytecode: userLock, tradingKey: hexToBin(keys.trading.pubkey), allowlistRoot: allowlistRoot([TEST]), allowAnyToken: true,
@@ -80,7 +80,7 @@ const fundLock = g.contracts.fundLockingBytecode;
 const stateLock = lockOf(g.contracts.state.tokenAddress);
 let userCoin: Utxo = { txid: gTxid, vout: 0, satoshis: seed.satoshis - 2_000n };
 // Fund the wallet with 0.02 tBCH.
-const fundTxid = await send('deposit 0.02', new TransactionBuilder({ provider }).addInput(userCoin, user.unlockP2PKH())
+const fundTxid = await send('deposit 0.02', new TransactionBuilder({ provider }).addInput(spendable(userCoin, p2pkhLock(user)), user.unlockP2PKH())
   .addOutput({ to: g.contracts.fund.address, amount: 2_000_000n }).addOutput({ to: keys.user.address, amount: userCoin.satoshis - 2_000_000n - 600n }));
 userCoin = { txid: fundTxid, vout: 1, satoshis: userCoin.satoshis - 2_000_000n - 600n };
 let walletCash: Utxo = { txid: fundTxid, vout: 0, satoshis: 2_000_000n };

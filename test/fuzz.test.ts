@@ -23,7 +23,9 @@ import { guanacoRedeemScript, poolLock, type Pool } from '../src/pools.js';
 import {
   buildGenesis, buildTrade, buildWithdraw, decodeState, encodeState, INITIAL_STATE,
   STATE_NFT_SATS, type WalletBase,
+  spendable,
 } from '../src/wallet.js';
+import { unchecked } from './unchecked.js';
 
 const vm = createVirtualMachineBch2026();
 const key = (seed: number) => {
@@ -34,7 +36,7 @@ const key = (seed: number) => {
 const USER = key(0x11), MINTY = key(0x22), OWNER = key(0x33), THIEF = key(0x44), OP = key(0x55);
 const TOKEN = 'a1'.repeat(32);
 const T0 = 1_800_000_000;
-const OP_ADDR = (encodeCashAddress({ prefix: 'bitcoincash', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
+const OP_ADDR = (encodeCashAddress({ prefix: 'bchtest', type: 'p2pkh', payload: OP.pkh }) as { address: string }).address;
 const THIEF_LOCK = hexToBin(`76a914${binToHex(THIEF.pkh)}88ac`);
 const lockOf = (addr: string) => (cashAddressToLockingBytecode(addr) as { bytecode: Uint8Array }).bytecode;
 
@@ -182,10 +184,10 @@ describe('MintyVault v1.2 properties (fast-check, VM-verified)', () => {
       const ca: Utxo = { txid: fakeTxid(), vout: 0, satoshis: a };
       const cb: Utxo = { txid: fakeTxid(), vout: 0, satoshis: b2 };
       const tb = new TransactionBuilder({ provider: W.provider })
-        .addInput(ca, W.c.fund.unlock.merge((honestKey ? MINTY : THIEF).signer))
-        .addInput(cb, W.c.fund.unlock.merge((honestKey ? MINTY : THIEF).signer))
+        .addInput(spendable(ca, W.c.fund.lockingBytecode), W.c.fund.unlock.merge((honestKey ? MINTY : THIEF).signer))
+        .addInput(spendable(cb, W.c.fund.lockingBytecode), W.c.fund.unlock.merge((honestKey ? MINTY : THIEF).signer))
         .addOutput({ to: W.c.fund.address, amount: a + b2 - fee });
-      const valid = ok(decode(tb.build()), [src(W.c.fundLockingBytecode, ca), src(W.c.fundLockingBytecode, cb)]);
+      const valid = ok(decode(unchecked(tb)), [src(W.c.fundLockingBytecode, ca), src(W.c.fundLockingBytecode, cb)]);
       return valid === (honestKey && fee <= BASE.maxWithdrawFee);
     }), { numRuns: RUNS });
   });
