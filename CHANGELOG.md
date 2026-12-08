@@ -1,6 +1,6 @@
 # Changelog
 
-All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version ran on **chipnet** (Bitcoin Cash testnet); txids below are chipnet. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
+All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version was tested on **chipnet** (Bitcoin Cash testnet) first, and txids below are chipnet; v1.3 and later also run on mainnet behind @BCHMintyBot. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
 
 ## v1.4: one CashScript version, 0.14.0 (library 1.5.0, 2026-12-07)
 

@@ -6,7 +6,7 @@
 **Non-custodial "Smart Wallets" for chat trading on Bitcoin Cash**, written in [CashScript](https://cashscript.org). A trading bot (Minty, on Telegram) can buy and sell for the user inside limits that the blockchain enforces, but it can never take the money: funds can only go back to the user, stay in the wallet, or go into DEX pools in exchange for tokens. The user can always withdraw everything **without any key and without Minty**.
 
 > [!WARNING]
-> **Draft. Not audited. Chipnet (testnet) only.** Do not use these contracts with mainnet funds. An [internal review](docs/INTERNAL-REVIEW.md) has been done; an external audit has not. Reports are welcome: see [SECURITY.md](SECURITY.md).
+> **Early release, not externally audited.** These contracts run on Bitcoin Cash mainnet behind [@BCHMintyBot](https://t.me/BCHMintyBot). An [internal review](docs/INTERNAL-REVIEW.md) has been done; an external audit has not. Only deposit what you can afford to lose. Reports are welcome: see [SECURITY.md](SECURITY.md).
 
 **Current version: v1.4** (`contracts/MintyVault.cash`, `contracts/MintyVaultState.cash`, `contracts/MintyOrder.cash`), compiled and run with **CashScript 0.14.0** (cashc and the SDK on the same version), BCH 2026 VM rules.
 
@@ -22,7 +22,7 @@
 | **Only allowed tokens** | Buys must prove the token is on a Merkle allowlist, unless the wallet was created with "any token". Fungible tokens only. |
 | **The clock can't be faked** | The budget window uses the transaction locktime, which the network only accepts once median-time-past reaches it. |
 | **Always recoverable** | `withdraw()` needs no signature: anyone can trigger it, but coins can only go to the owner's address. A rescue file and an on-chain parameter backup let the owner find and empty their wallet with nothing but this repo. |
-| **Atomic multi-pool trades** | One trade can fill across 1-3 DEX pools (Cauldron and Guanaco); if any pool's rule fails, nothing fills. |
+| **Atomic multi-pool trades** | One trade can fill across up to 10 DEX pools (Cauldron and Guanaco); if any pool's rule fails, nothing fills. |
 
 ## How it works
 
@@ -97,6 +97,8 @@ npm run rescue -- rescue.json --network chipnet --broadcast    # sends everythin
 npm run rescue -- --find <your withdrawal address> --operator <Minty's operator address> --network chipnet --broadcast
 ```
 
+For a mainnet wallet, use `--network mainnet`.
+
 No key is involved: the contract only allows the coins to go to your address. Any Bitcoin Cash tool that can spend a P2SH32 coin can do the same; the rescue file includes the redeem script and the exact unlocking recipe.
 
 ## Using the library
@@ -123,8 +125,9 @@ Builders refuse anything that would break a contract rule (caps, dust, the budge
 
 | Path | What |
 |---|---|
-| `contracts/` | `MintyVault.cash`, `MintyVaultState.cash` and their compiled artifacts |
+| `contracts/` | `MintyVault.cash`, `MintyVaultState.cash`, `MintyOrder.cash` and their compiled artifacts |
 | `src/wallet.ts` | Wallet creation (with the on-chain parameter backup), trades, withdrawals, merge, budget math, VM check |
+| `src/order.ts` | On-chain limit orders (`MintyOrder`): place, fill, cancel, keyless refund |
 | `src/pools.ts` | Cauldron V2 and Guanaco pool scripts, exact quotes |
 | `src/router.ts` | Best single pool vs split |
 | `src/discovery.ts` | Pool discovery (indexer + chain scan) |
@@ -145,7 +148,7 @@ Builders refuse anything that would break a contract rule (caps, dust, the budge
 
 ## Related
 
-The Telegram bot and the signing service that use these contracts live in a separate repository. The signer is the only process holding a trading key, and it gives every wallet its own key.
+The Telegram bot and the signing service that use these contracts live in [minty-telegram](https://github.com/Nilupul-byte/minty-telegram). The signer is the only process holding a trading key, and it gives every wallet its own key.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Security policy
 
-MintyVault is a **draft**: it has not had an external audit and must not hold mainnet funds. It runs on the Bitcoin Cash **chipnet** test network only.
+MintyVault is an **early release**: it runs on Bitcoin Cash mainnet behind @BCHMintyBot and has not had an external audit (an internal review is in `docs/INTERNAL-REVIEW.md`). Only deposit what you can afford to lose.
 
 ## Reporting a vulnerability
 
@@ -12,7 +12,7 @@ Please include the contract or file, the spending path or function, what an atta
 
 ## In scope
 
-- `contracts/MintyVault.cash`, `contracts/MintyVaultState.cash` (v1.4), `contracts/MintyOrder.cash` and their compiled artifacts.
+- `contracts/MintyVault.cash`, `contracts/MintyVaultState.cash`, `contracts/MintyOrder.cash` (v1.4) and their compiled artifacts.
 - The transaction builders and helpers in `src/` (anything that could make a builder produce a transaction that loses user funds or breaks a guarantee in the README).
 - The rescue tool (`src/rescue.ts`, `scripts/rescue.ts`): anything that could stop an owner from recovering funds.
 
