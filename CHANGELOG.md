@@ -2,6 +2,12 @@
 
 All MintyVault versions. Only the latest is supported: during development, older versions are removed and their test wallets withdrawn. Every version was tested on **chipnet** (Bitcoin Cash testnet) first, and txids below are chipnet; v1.3 and later also run on mainnet behind @BCHMintyBot. Full working notes: [`docs/history/design-log.md`](docs/history/design-log.md).
 
+## Tests: one attack per contract rule, plus mutation testing (2026-12-10, no contract or library change)
+
+- **Gap found:** `npm run mutate` (new) deletes each `require()` in the contracts in turn and runs the suite. Before this change, 59 of 76 checks could be deleted with every test still passing, including the window budget, the trade count, and most `merge`, `withdrawSome` and `cancel` rules. The contracts were correct; the tests did not prove it. Most attack tests edited a transaction after it was signed, so the VM rejected the broken signature and never reached the rule under test.
+- **`test/rules.test.ts`:** 63 tests, one per rule. Each pairs an honest transaction that must pass with an attack that breaks exactly that rule. The attack is built and signed from scratch with the trading key, which is what a thief holding that key could send, and it must fail at the input that owns the rule. 180 tests in total.
+- **Result:** 71 of 76 checks are now caught. The other 5 are provably redundant and are listed with the reason in `scripts/mutate-allow.json`: the allowlist proof length is checked twice, the state input index, a fill's token amount, and `tx.time >= now` (cashc 0.14 already pins the locktime whenever a contract reads `tx.locktime`). CI runs the mutation test and fails on any new check that no test catches.
+
 ## v1.4: one CashScript version, 0.14.0 (library 1.5.0, 2026-12-07)
 
 - **Compiler and SDK now match:** cashc **0.14.0** compiles the contracts (`pragma cashscript ^0.14.0`) and the cashscript **0.14.0** SDK builds the transactions. Before, contracts were compiled with cashc 0.13.2 while the runtime used the 0.12.1 SDK.

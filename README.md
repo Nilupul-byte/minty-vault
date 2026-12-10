@@ -67,7 +67,8 @@ Requires Node.js 20+.
 
 ```sh
 npm ci
-npm test            # 117 tests, every transaction verified in the BCH 2026 VM
+npm test            # 180 tests, every transaction verified in the BCH 2026 VM
+npm run mutate      # delete each contract check in turn: a test must fail (about 2 min)
 npm run typecheck
 npm run verify      # recompile the contracts and check they match the committed artifacts
 ```
@@ -134,6 +135,7 @@ Builders refuse anything that would break a contract rule (caps, dust, the budge
 | `src/rescue.ts`, `scripts/rescue.ts` | Rescue file, chain-only recovery, rescue CLI |
 | `src/allowlist.ts` | Merkle allowlist |
 | `scripts/verify.ts` | Reproducible-build check |
+| `scripts/mutate.ts` | Mutation test of the contracts (`scripts/mutate-allow.json`: the few checks that are provably redundant, and why) |
 | `scripts/chipnet-*.ts`, `scripts/route.ts` | Chipnet test tooling; a read-only mainnet routing demo |
 | `test/` | Test suites; `test/fixtures/guanaco-mainnet.json` holds the 23 real Guanaco pool scripts |
 | `DESIGN.md`, `CHANGELOG.md`, `docs/` | Specification, version history, internal review, design log |
@@ -141,6 +143,8 @@ Builders refuse anything that would break a contract rule (caps, dust, the budge
 ## Testing
 
 - **Every transaction runs in the BCH 2026 VM** (libauth): wallet, pools and state NFT scripts together. Negative tests assert which input must fail.
+- **One attack per contract rule** (`test/rules.test.ts`): an honest transaction that passes, and an attack that breaks exactly that rule, built and signed from scratch with the trading key (what a thief holding it could send). It must fail at the input that owns the rule.
+- **Mutation testing** (`npm run mutate`, runs in CI): each `require()` in the contracts is deleted in turn and the contract recompiled; some test must then fail. 71 of 76 checks are caught; the other 5 are provably redundant (each is listed with the reason in `scripts/mutate-allow.json`), and any new uncaught check fails CI.
 - **Real pool scripts:** a trade through each of the 23 Guanaco scripts found on mainnet, plus tightness checks (one token too many, or one protocol sat too few, must fail).
 - **Property-based fuzzing** (fast-check): honest trades through 1-3 random pools are valid, conserve tokens and record the exact budget; any diversion, forged budget or redirected withdrawal is refused.
 - **Chains on `MockNetworkProvider`:** routed buy, buy, sell, then keyless withdraw, each built from the mock chain's UTXO set.

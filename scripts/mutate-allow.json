@@ -1,0 +1,27 @@
+[
+  {
+    "contract": "MintyVault",
+    "check": "require(proof.length == 160, \"allowlist proof must be 5 x 32 bytes\");",
+    "why": "Redundant with the r4.length == 0 check: a longer proof leaves bytes in r4, a shorter one makes a split fail."
+  },
+  {
+    "contract": "MintyVault",
+    "check": "require(r4.length == 0, \"allowlist proof too long\");",
+    "why": "Redundant with proof.length == 160: exactly 160 bytes leaves r4 empty."
+  },
+  {
+    "contract": "MintyVaultState",
+    "check": "require(i >= 1, \"the wallet coin must be right before the state\");",
+    "why": "With the state at input 0, w = -1 and reading tx.inputs[-1] fails the script anyway."
+  },
+  {
+    "contract": "MintyVaultState",
+    "check": "require(tx.time >= now);",
+    "why": "cashc 0.14 already pins the locktime: reading tx.locktime compiles to OP_TXLOCKTIME OP_CHECKLOCKTIMEVERIFY by itself. Kept so the rule stays explicit if a compiler stops doing that."
+  },
+  {
+    "contract": "MintyOrder",
+    "check": "require(tx.outputs[i].tokenAmount == 0, \"fill must pay BCH only\");",
+    "why": "Redundant with tokenCategory == 0x on the same output: an output with no token category has no token amount."
+  }
+]
